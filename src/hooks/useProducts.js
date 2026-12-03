@@ -2,8 +2,10 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { effectivePromoPrice } from '../lib/promotions';
+import { orderProductsByCategory, productMatchesCategory } from '../lib/storefrontCategoryOrder.js';
+const EMPTY_CATEGORIES = [];
 
-export default function useProducts(storeId, activeCategory, searchTerm) {
+export default function useProducts(storeId, activeCategory, searchTerm, categories = EMPTY_CATEGORIES) {
     const [allProducts, setAllProducts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [visibleCount, setVisibleCount] = useState(12);
@@ -68,7 +70,7 @@ export default function useProducts(storeId, activeCategory, searchTerm) {
         let filtered = allProducts;
 
         if (activeCategory && activeCategory !== 'all') {
-            filtered = filtered.filter(p => p.category === activeCategory);
+            filtered = filtered.filter(p => productMatchesCategory(p, activeCategory));
         }
 
         if (searchTerm) {
@@ -79,6 +81,10 @@ export default function useProducts(storeId, activeCategory, searchTerm) {
             );
         }
 
+        if (!activeCategory || activeCategory === 'all') {
+            filtered = orderProductsByCategory(filtered, categories);
+        }
+
         const paginated = filtered.slice(0, visibleCount).map(p => ({
           ...p,
           promotionOriginalPrice: Number(p.promotionalPrice || 0),
@@ -87,7 +93,7 @@ export default function useProducts(storeId, activeCategory, searchTerm) {
         const hasMoreItems = visibleCount < filtered.length;
 
         return { products: paginated, hasMore: hasMoreItems };
-    }, [allProducts, activeCategory, searchTerm, visibleCount, promotionClock]);
+    }, [allProducts, activeCategory, searchTerm, visibleCount, promotionClock, categories]);
 
     return { 
         products, 
