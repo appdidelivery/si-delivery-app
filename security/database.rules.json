@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "tracking": {
+      "$storeId": {
+        "$orderId": {
+          ".read": false,
+          ".write": false
+        }
+      }
+    }
+  }
+}
