@@ -1,4 +1,5 @@
 import admin from 'firebase-admin';
+import { assertCanonicalStoreAccess } from '../server/tenantAccess.js';
 import { randomBytes, createHash } from 'node:crypto';
 
 if (!admin.apps.length) {
@@ -37,6 +38,10 @@ function getRequestStore(req) {
 }
 async function permitted(uid, claims, id) {
   if (!STORE_IDS.includes(id)) return false;
+  if (process.env.VELO_DATA_ISOLATION_VERIFIED === 'true') {
+    try { await assertCanonicalStoreAccess(db, { ...claims, uid }, id); return true; }
+    catch { return false; }
+  }
   const snap = await db.collection('stores').doc(id).get();
   return snap.exists && (
     snap.data()?.ownerUid === uid ||
