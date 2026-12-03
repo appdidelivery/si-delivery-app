@@ -18,6 +18,7 @@ import useSmartRetention from '../hooks/useSmartRetention';
 import "react-responsive-carousel/lib/styles/carousel.min.css";
 import { getStoreIdFromHostname } from '../utils/domainHelper';
 import { ADDITIONAL_CATEGORY_ICONS, getSuggestedCategoryIconId } from '../lib/categoryIconCatalog';
+import { orderStoreCategories } from '../lib/storefrontCategoryOrder.js';
 
 // =========================================================================
 // 🧠 MOTOR DE IA (E-E-A-T) - HUMANIZAÇÃO DE REVIEWS (INJETADO AQUI)
@@ -620,7 +621,7 @@ export default function Home() {
   }, [searchTerm]);
 
   // 3. AGORA SIM CHAMAMOS O HOOK COMPLETO
-  const { products, loading, loadingMore, hasMore, loadMore } = useProducts(storeId, activeCategory, debouncedSearch);
+  const { products, loading, loadingMore, hasMore, loadMore } = useProducts(storeId, activeCategory, debouncedSearch, categories);
 
   // 4. TRIGGER PARA O INFINITE SCROLL BLINDADO (Nativo e Infalível)
   const loaderRef = useRef(null);
@@ -1664,7 +1665,6 @@ export default function Home() {
            try {
                 const parsed = JSON.parse(cachedData);
                 // BLINDAGEM: Garante que os estados nunca sejam undefined (evita erro .length)
-                setCategories(parsed.categories || []);
                 setIngredients(parsed.ingredients || []);
                 setAvailableCoupons(parsed.coupons || []);
                 setShippingRates(parsed.shippingRates || []);
@@ -1677,21 +1677,18 @@ export default function Home() {
         }
 
         try {
-            const [catSnap, ingSnap, coupSnap, shipSnap, banSnap] = await Promise.all([
-                getDocs(query(collection(db, "categories"), where("storeId", "==", storeId))),
+            const [ingSnap, coupSnap, shipSnap, banSnap] = await Promise.all([
                 getDocs(query(collection(db, "ingredients"), where("storeId", "==", storeId))),
                 getDocs(query(collection(db, "coupons"), where("active", "==", true), where("storeId", "==", storeId))),
                 getDocs(query(collection(db, "shipping_rates"), where("storeId", "==", storeId))),
                 getDocs(query(collection(db, "banners"), where("storeId", "==", storeId), where("isActive", "==", true), orderBy("order", "asc")))
             ]);
 
-            const cats = catSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.isActive !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
             const ings = ingSnap.docs.map(d => ({ id: d.id, ...d.data() }));
             const coups = coupSnap.docs.map(d => ({ id: d.id, ...d.data() }));
             const ships = shipSnap.docs.map(d => ({ id: d.id, ...d.data() }));
             const bans = banSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-            setCategories(cats);
             setIngredients(ings);
             setAvailableCoupons(coups);
             setShippingRates(ships);
@@ -1699,7 +1696,7 @@ export default function Home() {
 
             // Salva na memória do navegador do cliente para não buscar de novo (Sem os banners)
             sessionStorage.setItem(cacheKey, JSON.stringify({
-                categories: cats, ingredients: ings, coupons: coups, shippingRates: ships
+                ingredients: ings, coupons: coups, shippingRates: ships
             }));
         } catch (error) {
             console.error("Erro ao carregar catálogo estático:", error);
@@ -1709,6 +1706,15 @@ export default function Home() {
     };
     
     fetchStaticCatalogData();
+
+    // A ordem e a visibilidade definidas no painel são a fonte de verdade.
+    // Não reutilizar categorias da sessão: cada loja recebe suas alterações em tempo real.
+    setCategories([]);
+    const unsubCategories = storeId ? onSnapshot(
+        query(collection(db, "categories"), where("storeId", "==", storeId)),
+        snap => setCategories(orderStoreCategories(snap.docs.map(d => ({ ...d.data(), id: d.id })))),
+        error => console.error("Erro ao atualizar categorias:", error)
+    ) : null;
 
     // --- BANNERS EM TEMPO REAL ---
     const unsubBanners = onSnapshot(
@@ -1823,6 +1829,7 @@ export default function Home() {
 
     return () => {
         // Correção: Executa o 'unsub' apenas dos listeners que ainda usam onSnapshot em tempo real
+        if (typeof unsubCategories === 'function') unsubCategories();
         if (typeof unsubStoreSettings === 'function') unsubStoreSettings(); 
         if (typeof unsubMarketingSettings === 'function') unsubMarketingSettings();
         if (typeof unsubBanners === 'function') unsubBanners(); // <-- BLINDAGEM ANTI-VAZAMENTO INJETADA AQUI
@@ -3197,20 +3204,12 @@ upsellAmount: upsellTotal, // Mantido por retrocompatibilidade com painéis anti
           icon: renderCategoryIcon(c.icon, c.name)
       }));
 
-      // A Mágica do iFood: Puxa a categoria favorita do cliente para o topo!
-      if (favoriteCategory) {
-          const favIndex = baseCats.findIndex(c => c.name === favoriteCategory);
-          if (favIndex > -1) {
-              const fav = baseCats.splice(favIndex, 1)[0];
-              baseCats.unshift(fav); 
-          }
-      }
-
+      // Respeita a ordem comercial; a personalização permanece nas sugestões de produtos.
       return [
           { id: 'all', name: 'Todos', icon: storeSettings?.storeNiche === 'floricultura' ? <Gift size={18}/> : <Utensils size={18}/> },
           ...baseCats
       ];
-  }, [categories, favoriteCategory, storeSettings?.storeNiche]);
+  }, [categories, storeSettings?.storeNiche]);
   // --- FIM: IA DE MENU DE ENGENHARIA ---
 
   // Lógica controlada de Upsell (Compre Junto)
