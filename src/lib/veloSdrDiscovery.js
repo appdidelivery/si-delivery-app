@@ -54,7 +54,9 @@ export function inspectHomepage(html,home,name){
   if(type==='marketplace')marketplace??=url.href;
   if(type==='whatsapp'&&orderingIntent)whatsapp??=url.href;
  }
- return {existingOrder:false,whatsapp,marketplace,ambiguous:actionable('',plain)};
+ const hasDelivery=/\b(?:fazemos delivery|delivery e retirada|entrega a domicilio|oferecemos delivery|servico de entrega)\b/.test(plain);
+ const ambiguous=/\b(?:cardapio|menu digital|faca seu pedido|pedir online|pedido online|order online|checkout)\b/.test(plain);
+ return {existingOrder:false,whatsapp,marketplace,ambiguous,hasDelivery};
 }
 export function pilotTerm(now=new Date()){
  const day=localNow(now).slice(0,10);
@@ -118,8 +120,8 @@ export async function qualifyPlaces(raw,rows,{inspect,now=new Date()}={}){
    const wa=result.whatsapp||p.whatsapp, market=result.marketplace||p.marketplace;
    if(wa)return {p,angle:'whatsapp',note:'Encontrei um caminho de pedidos pelo WhatsApp no perfil ou site.',evidence:wa};
    if(market)return {p,angle:'marketplace',note:'Encontrei um link de pedidos por marketplace; vale oferecer um canal próprio complementar.',evidence:market};
-   if(result.ambiguous||!p.delivery)return null;
-   return {p,angle:'site',note:'Site carregou e entrega consta no perfil. Na página inicial, não encontrei um link claro de pedidos; validar na conversa.',evidence:p.website};
+   if(result.ambiguous||!(p.delivery||result.hasDelivery))return null;
+   return {p,angle:'site',note:'A entrega aparece no perfil ou site. Na página inicial não encontrei um link claro de pedidos; validar na conversa.',evidence:p.website};
   }
   if(p.whatsapp)return {p,angle:'whatsapp',note:'O perfil público aponta pedidos para o WhatsApp; sem site próprio confirmado.',evidence:p.whatsapp};
   if(p.marketplace)return {p,angle:'marketplace',note:'O perfil público aponta para marketplace; sem site próprio confirmado.',evidence:p.marketplace};
