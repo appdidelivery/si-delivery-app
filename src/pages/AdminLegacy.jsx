@@ -971,6 +971,29 @@ const educationalBanners = [
     }, [isMagicPromoModalOpen, orders, storeStatus]);
     const [products, setProducts] = useState([]);
     const [categories, setCategories] = useState([]);
+    const [featuredExpanded, setFeaturedExpanded] = useState(false);
+    const [featuredSearch, setFeaturedSearch] = useState('');
+    const [featuredPending, setFeaturedPending] = useState({});
+    const featuredInFlight = useRef(new Set());
+    useEffect(() => { setFeaturedExpanded(false); setFeaturedSearch(''); }, [storeId]);
+    const toggleStorefrontFeatured = async (product) => {
+        if (!storeId || product.storeId !== storeId || featuredInFlight.current.has(product.id)) return;
+        const key = product.id;
+        featuredInFlight.current.add(key);
+        setFeaturedPending(prev => ({ ...prev, [key]: true }));
+        try {
+            await runTransaction(db, async tx => {
+                const ref = doc(db, "products", key);
+                const snapshot = await tx.get(ref);
+                if (!snapshot.exists() || snapshot.data().storeId !== storeId) throw new Error('Produto não pertence à loja.');
+                tx.update(ref, { storefrontFeatured: snapshot.data().storefrontFeatured !== true });
+            });
+        } catch (error) { console.error("Erro ao alterar destaque:", error); alert("Não foi possível alterar o destaque."); }
+        finally {
+            featuredInFlight.current.delete(key);
+            setFeaturedPending(prev => { const next = { ...prev }; delete next[key]; return next; });
+        }
+    };
     
     // --- ESTADOS DE INSUMOS GLOBAIS ---
     const [ingredients, setIngredients] = useState([]);
@@ -7827,6 +7850,26 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             <h1 className="text-4xl font-black italic tracking-tighter uppercase">Categorias</h1>
                            <button onClick={() => { setEditingCatId(null); setCatForm({ name: '', icon: 'List', order: 0, isActive: true }); setIsCatModalOpen(true); }} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black shadow-xl shadow-blue-100">+ NOVA CATEGORIA</button>
                         </div>
+                        <div className="bg-white rounded-3xl border-2 border-amber-200 shadow-sm overflow-hidden">
+                            <button type="button" aria-expanded={featuredExpanded} onClick={() => setFeaturedExpanded(v => !v)} className="flex items-center gap-4 w-full p-5 text-left hover:bg-amber-50">
+                                <div className="p-3 rounded-2xl bg-amber-100 text-amber-600"><Star size={24} fill="currentColor"/></div>
+                                <div className="flex-1"><div className="font-black text-slate-800 text-lg">Destaques <span className="ml-2 text-[10px] uppercase bg-slate-100 rounded px-2 py-1 text-slate-500">Categoria fixa do sistema</span></div><p className="text-sm text-slate-500">Selecione os produtos da vitrine no topo da loja · {products.filter(p => p.storeId === storeId && p.storefrontFeatured === true).length} marcados</p></div>
+                                <span className="text-xs font-bold text-blue-600">{featuredExpanded ? 'Fechar' : 'Selecionar itens'}</span><Lock size={16} className="text-slate-400"/>
+                            </button>
+                            {featuredExpanded && <div className="border-t border-amber-100 p-4">
+                                <input type="search" value={featuredSearch} onChange={e => setFeaturedSearch(e.target.value)} placeholder="Buscar produto ou categoria..." aria-label="Buscar produtos para Destaques" className="w-full p-3 rounded-xl border border-slate-200 mb-3"/>
+                                <p className="text-xs text-slate-500 mb-3">Produtos ocultos ou sem estoque não aparecem na vitrine. Os itens continuam nas categorias originais.</p>
+                                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                                    {products.filter(p => p.storeId === storeId && [p.name,p.category].join(' ').toLowerCase().includes(featuredSearch.toLowerCase().trim())).sort((a,b) => Number(b.storefrontFeatured === true) - Number(a.storefrontFeatured === true) || String(a.name || '').localeCompare(String(b.name || ''),'pt-BR')).map(p => (
+                                        <button type="button" key={p.id} disabled={!!featuredPending[p.id]} aria-pressed={p.storefrontFeatured === true} onClick={() => toggleStorefrontFeatured(p)} className="flex items-center gap-3 p-3 w-full text-left hover:bg-slate-50 disabled:opacity-50">
+                                            {p.imageUrl && <img src={p.imageUrl} alt="" loading="lazy" className="w-10 h-10 rounded-lg object-contain"/>}
+                                            <div className="flex-1 min-w-0"><div className="font-bold text-sm truncate">{p.name}</div><div className="text-xs text-slate-500">{p.category || 'Sem categoria'}{p.isActive === false ? ' · Oculto' : ''}</div></div>
+                                            <Star size={22} className={p.storefrontFeatured === true ? 'text-amber-500' : 'text-slate-300'} fill={p.storefrontFeatured === true ? 'currentColor' : 'none'}/>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>}
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                             {categories.map(c => (
                                 <div key={c.id} className="bg-white p-6 rounded-4xl border border-slate-100 flex justify-between items-center shadow-sm">
@@ -8031,6 +8074,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             <button onClick={() => setProductSmartFilter('zerado')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'zerado' ? 'bg-red-500 text-white border-red-500' : 'bg-white text-red-500 border-red-100 hover:bg-red-50'}`}>🚨 Estoque Zerado</button>
                             <button onClick={() => setProductSmartFilter('parado')} aria-pressed={productSmartFilter === 'parado'} title="Produtos com custo em estoque e sem vendas nos últimos 30 dias" className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'parado' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'}`}>⏳ Capital Parado +30d ({capitalParadoIds.size})</button>
                             <button onClick={() => setProductSmartFilter('fiscal')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'fiscal' ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-orange-500 border-orange-100 hover:bg-orange-50'}`}>⚠️ Pendência Fiscal</button>
+                            <button type="button" onClick={() => setProductSmartFilter('featured')} aria-pressed={productSmartFilter === 'featured'} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap border shadow-sm ${productSmartFilter === 'featured' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-amber-600 border-amber-200'}`}>★ Destaques</button>
                             <button onClick={() => setProductSmartFilter('imagem')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'imagem' ? 'bg-purple-500 text-white border-purple-500' : 'bg-white text-purple-500 border-purple-100 hover:bg-purple-50'}`}>🖼️ Sem Imagem</button>
                         </div>
 
@@ -8066,6 +8110,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 if (productSmartFilter === 'parado') matchesSmart = capitalParadoIds.has(p.id);
                                 if (productSmartFilter === 'fiscal') matchesSmart = !p.ncm || !p.cfop || !p.csosn_cst;
                                 if (productSmartFilter === 'imagem') matchesSmart = !p.imageUrl;
+                                if (productSmartFilter === 'featured') matchesSmart = p.storefrontFeatured === true;
 
                                 return matchesSearch && matchesCategory && matchesStatus && matchesSmart;
                             });
@@ -8242,6 +8287,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 
                                                     {/* COLUNA 3: Botões de Ação (Tamanho Fixo à direita, nunca são esmagados) */}
                                                     <div className="flex flex-col justify-center gap-2 shrink-0 relative z-10 w-10">
+                                                        <button type="button" disabled={!!featuredPending[p.id]} onClick={() => toggleStorefrontFeatured(p)} aria-pressed={p.storefrontFeatured === true} aria-label={p.storefrontFeatured === true ? 'Remover dos destaques' : 'Adicionar aos destaques'} title={p.storefrontFeatured === true ? 'Remover dos destaques' : 'Adicionar aos destaques'} className={`p-2 rounded-lg disabled:opacity-50 ${p.storefrontFeatured === true ? 'bg-amber-100 text-amber-600' : 'bg-slate-50 text-slate-400 hover:bg-amber-50'}`}><Star size={18} fill={p.storefrontFeatured === true ? 'currentColor' : 'none'}/></button>
 
                                                         <button onClick={() => handleQuickToggleProduct(p)} className={`p-2.5 rounded-xl transition-all shadow-sm ${p.isActive === false ? 'bg-red-50 text-red-600 border border-red-100 hover:bg-red-100' : 'bg-green-50 text-green-600 border border-green-100 hover:bg-green-100'}`} title={p.isActive === false ? 'Oculto (Clique para Ativar)' : 'Ativo (Clique para Ocultar)'}>
                                                             {p.isActive === false ? <EyeOff size={18} className="mx-auto" /> : <Eye size={18} className="mx-auto" />}
