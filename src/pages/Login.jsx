@@ -1,13 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     signInWithEmailAndPassword,
-    createUserWithEmailAndPassword,
     sendPasswordResetEmail, // Importado para recuperação de senha
     GoogleAuthProvider,
     signInWithPopup
 } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp, getDoc } from 'firebase/firestore';
-import { auth, db } from '../services/firebase';
+import { auth } from '../services/firebase';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, Mail, Loader2, ArrowRight, Store } from 'lucide-react';
 import { getStoreIdFromHostname } from '../utils/domainHelper';
@@ -29,11 +27,13 @@ export default function Login() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
 
-    // --- LÓGICA DE CADASTRO PELA LANDING PAGE (MANTIDA) ---
     const urlStoreSlug = searchParams.get('store');
-    const urlOwnerName = searchParams.get('name');
-    const urlOwnerPhone = searchParams.get('phone');
     const isRegisteringFromLanding = !!urlStoreSlug;
+    const signupUrl = 'https://app.velodelivery.com.br/cadastro';
+    const signupTarget = urlStoreSlug ? signupUrl + '?store=' + encodeURIComponent(urlStoreSlug) : signupUrl;
+    useEffect(() => {
+        if (isRegisteringFromLanding) window.location.replace(signupTarget);
+    }, [isRegisteringFromLanding, signupTarget]);
 
     // --- NOVOS ESTADOS ---
     const [isLoginMode, setIsLoginMode] = useState(true); // true para Entrar, false para Cadastrar
@@ -50,64 +50,14 @@ export default function Login() {
     // O modo de operação é "cadastro" se vier da landing page OU se o usuário alternar manualmente
     const isRegistering = isRegisteringFromLanding || !isLoginMode;
 
-    // --- CRIA A LOJA NO FIRESTORE (SEM ALTERAÇÕES) ---
-    const createStoreInDb = useCallback(async (user) => {
-        if (!urlStoreSlug) return;
-        const normalizedSlug = urlStoreSlug.toLowerCase().trim().replace(/[^a-z0-9-]/g, '');
-        if (!normalizedSlug || normalizedSlug !== urlStoreSlug.toLowerCase().trim()) {
-            throw new Error('Slug de loja inválido.');
-        }
-
-        const storeRef = doc(db, 'stores', normalizedSlug);
-        const existingStore = await getDoc(storeRef);
-        if (existingStore.exists() && existingStore.data().ownerUid !== user.uid) {
-            throw new Error('Este endereço de loja já está em uso.');
-        }
-
-        await setDoc(storeRef, {
-            slug: normalizedSlug,
-            name: urlOwnerName || normalizedSlug,
-            ownerUid: user.uid,
-            ownerEmail: user.email || '',
-            ownerPhone: urlOwnerPhone || '',
-            active: true,
-            updatedAt: serverTimestamp(),
-            ...(existingStore.exists() ? {} : { createdAt: serverTimestamp() }),
-        }, { merge: true });
-
-        await setDoc(doc(db, 'users', user.uid), {
-            email: user.email || '',
-            name: user.displayName || urlOwnerName || '',
-            phone: urlOwnerPhone || '',
-            role: 'owner',
-            storeId: normalizedSlug,
-            updatedAt: serverTimestamp(),
-        }, { merge: true });
-    }, [urlStoreSlug, urlOwnerName, urlOwnerPhone]);
-
-    // --- EFEITO: Verifica Login e Redireciona (SEM ALTERAÇÕES) ---
+    // Login existente apenas autentica. A criação de loja é exclusiva do servidor.
     useEffect(() => {
-        const unsubscribe = auth.onAuthStateChanged(async (user) => {
-            try {
-                if (user) {
-                    if (isRegisteringFromLanding) {
-                        await createStoreInDb(user);
-                        if (!window.location.hostname.includes('localhost') && !window.location.hostname.endsWith('.vercel.app')) {
-                            const newUrl = `https://${urlStoreSlug}.velodelivery.com.br/admin`;
-                            window.location.href = newUrl;
-                            return;
-                        }
-                    }
-                    navigate('/admin');
-                }
-            } catch (err) {
-                setError(err.code ? 'Não foi possível concluir o cadastro da loja. Tente novamente.' : err.message);
-            } finally {
-                setCheckingAuth(false);
-            }
+        const unsubscribe = auth.onAuthStateChanged(user => {
+            if (user && !isRegisteringFromLanding) navigate('/admin');
+            setCheckingAuth(false);
         });
-        return () => unsubscribe();
-    }, [navigate, isRegisteringFromLanding, urlStoreSlug, createStoreInDb]);
+        return unsubscribe;
+    }, [navigate, isRegisteringFromLanding]);
 
     // --- LOGIN GOOGLE (SEM ALTERAÇÕES) ---
     const handleGoogleLogin = async () => {
@@ -139,7 +89,7 @@ export default function Login() {
                 // O useEffect fará o redirecionamento
             } else {
                 // MODO CADASTRO
-                await createUserWithEmailAndPassword(auth, email, password);
+                window.location.assign(signupTarget);
                 // O useEffect também cuidará disso
             }
         } catch (err) {
@@ -177,7 +127,7 @@ export default function Login() {
     };
 
 
-    if (checkingAuth) return <div className="min-h-screen bg-slate-50 flex items-center justify-center"><Loader2 className="animate-spin text-slate-400"/></div>;
+    if (checkingAuth || isRegisteringFromLanding) return <div className="min-h-screen bg-slate-50 flex items-center justify-center"><Loader2 className="animate-spin text-slate-400"/></div>;
 
     return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -279,9 +229,7 @@ export default function Login() {
                             {isLoginMode ? "Não tem uma conta?" : "Já tem uma conta?"}
                             <button 
                                 onClick={() => {
-                                    setIsLoginMode(!isLoginMode);
-                                    setError('');
-                                    setNotification('');
+                                    window.location.assign(signupTarget);
                                 }} 
                                 className="font-bold text-slate-800 hover:underline ml-2"
                             >
