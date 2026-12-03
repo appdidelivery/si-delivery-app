@@ -44,3 +44,4 @@ test('CRM buttons use manual links and never call a send endpoint',async()=>{
   assert.match(form,/Marcar como enviado/);
   assert.match(form,/phone===normalizePhone\(lead.phone\)/);
 });
+
