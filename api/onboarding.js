@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import { parseSignup, limits } from '../src/lib/storeSignupPolicy.js';
 
 function fail(status,message){throw Object.assign(new Error(message),{status});}
-function enabled(){return process.env.VELO_SELF_SIGNUP_ENABLED==='true'&&!!process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY&&!!process.env.VELO_SIGNUP_TURNSTILE_SECRET&&String(process.env.VELO_SIGNUP_RATE_SECRET||'').length>=32&&!!process.env.VELO_SIGNUP_ORIGIN;}
+function enabled(){return process.env.VELO_SELF_SIGNUP_ENABLED==='true'&&process.env.VELO_DATA_ISOLATION_VERIFIED==='true'&&!!process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY&&!!process.env.VELO_SIGNUP_TURNSTILE_SECRET&&String(process.env.VELO_SIGNUP_RATE_SECRET||'').length>=32&&!!process.env.VELO_SIGNUP_ORIGIN;}
 function services(){
   if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert({projectId:process.env.FIREBASE_PROJECT_ID,clientEmail:process.env.FIREBASE_CLIENT_EMAIL,privateKey:process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g,'\n').replace(/"/g,'')})});
   return {db:admin.firestore(),auth:admin.auth()};
@@ -72,16 +72,18 @@ export default async function handler(req,res){
         const [intentSnap,profile]=await Promise.all([tx.get(intentRef),tx.get(profileRef)]);
         const intent=intentSnap.data();
         if(!intent||intent.email!==String(user.email||'').toLowerCase())fail(403,'Cadastro não autorizado.');
-        const storeRef=db.collection('stores').doc(intent.slug),storeSnap=await tx.get(storeRef);
-        if(intent.state==='complete'&&storeSnap.exists&&storeSnap.data().ownerUid===user.uid&&profile.data()?.storeId===intent.slug)return {slug:intent.slug};
+        const storeRef=db.collection('stores').doc(intent.slug),accessRef=db.collection('velo_access').doc(user.uid).collection('stores').doc(intent.slug);
+        const [storeSnap,accessSnap]=await Promise.all([tx.get(storeRef),tx.get(accessRef)]);
+        if(intent.state==='complete'&&storeSnap.exists&&storeSnap.data().ownerUid===user.uid&&profile.data()?.storeId===intent.slug&&accessSnap.exists&&accessSnap.data().active===true&&accessSnap.data().role==='owner')return {slug:intent.slug};
         if(intent.state!=='pending'||Date.now()>intent.expiresAtMs)fail(410,'Cadastro expirado. Procure o suporte.');
-        if(profile.exists)fail(409,'Conta já vinculada. Procure o suporte.');
+        if(profile.exists||accessSnap.exists)fail(409,'Conta já vinculada. Procure o suporte.');
         const alias=await tx.get(db.collection('stores').where('slug','==',intent.slug).limit(1));
         if(storeSnap.exists||!alias.empty)fail(409,'Endereço não está mais disponível. Procure o suporte.');
         const now=admin.firestore.FieldValue.serverTimestamp();
         tx.create(storeRef,{slug:intent.slug,name:intent.name,ownerUid:user.uid,ownerEmail:intent.email,ownerPhone:intent.phone,active:true,isOpen:false,plan:'start',billingStatus:'teste',billingCycle:'mensal',createdAt:now,updatedAt:now,trialEndsAt:admin.firestore.Timestamp.fromMillis(Date.now()+30*86400000),signupSource:'self_service',schedule:{},faturasHistorico:[]});
         tx.create(db.collection('settings').doc(intent.slug),{storeId:intent.slug,promoActive:false,promoBannerUrls:[]});
         tx.create(profileRef,{email:intent.email,name:intent.owner,phone:intent.phone,role:'owner',storeId:intent.slug,createdAt:now,updatedAt:now});
+        tx.create(accessRef,{role:'owner',active:true,createdAt:now,source:'verified_self_signup'});
         tx.update(intentRef,{state:'complete',completedAt:now});
         return {slug:intent.slug};
       });
