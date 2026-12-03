@@ -75,6 +75,8 @@ test('homepage inspection uses concrete links and rejects uncertainty',()=>{
  assert.equal(result.whatsapp,'https://wa.me/5548999999999');
  assert.equal(inspectHomepage(stub('<a href="/cardapio">Cardápio</a>'),home,'Pizzaria Bela Nuvem').existingOrder,true);
  assert.equal(inspectHomepage(stub('<a href="#menu">Cardápio digital</a>'),home,'Pizzaria Bela Nuvem').ambiguous,true);
+ const clear=inspectHomepage(stub('<p>Fazemos delivery na região.</p>'),home,'Pizzaria Bela Nuvem');
+ assert.equal(clear.hasDelivery,true); assert.equal(clear.ambiguous,false);
  assert.equal(inspectHomepage(stub('<a href="/horario">Horários</a>'),home,'Outro Restaurante Bauru'),null);
  assert.equal(inspectHomepage(stub('Verify you are human'),home,'Pizzaria Bela Nuvem'),null);
  assert.equal(safeHttps('https://127.0.0.1'),null);
