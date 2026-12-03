@@ -1,0 +1,92 @@
+import admin from 'firebase-admin';
+import { createHmac } from 'node:crypto';
+import { isIP } from 'node:net';
+import { parseSignup, limits } from '../src/lib/storeSignupPolicy.js';
+
+function fail(status,message){throw Object.assign(new Error(message),{status});}
+function enabled(){return process.env.VELO_SELF_SIGNUP_ENABLED==='true'&&!!process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY&&!!process.env.VELO_SIGNUP_TURNSTILE_SECRET&&String(process.env.VELO_SIGNUP_RATE_SECRET||'').length>=32&&!!process.env.VELO_SIGNUP_ORIGIN;}
+function services(){
+  if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert({projectId:process.env.FIREBASE_PROJECT_ID,clientEmail:process.env.FIREBASE_CLIENT_EMAIL,privateKey:process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g,'\n').replace(/"/g,'')})});
+  return {db:admin.firestore(),auth:admin.auth()};
+}
+function requestIp(req){
+  // Vercel-managed forwarded header; no fallback to client-supplied arbitrary identifiers.
+  const value=String(req.headers['x-vercel-forwarded-for']||'').split(',')[0].trim();
+  if(!isIP(value))fail(503,'Verificação de rede indisponível.');
+  return value;
+}
+const hash=value=>createHmac('sha256',process.env.VELO_SIGNUP_RATE_SECRET).update(value).digest('hex');
+async function verifyCaptcha(token,ip,hostname){
+  if(typeof token!=='string'||!token||token.length>2048)fail(400,'Conclua a verificação de segurança.');
+  const response=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:process.env.VELO_SIGNUP_TURNSTILE_SECRET,response:token,remoteip:ip}),signal:AbortSignal.timeout(8000)});
+  const data=await response.json();
+  if(!response.ok||data.success!==true||data.hostname!==hostname||data.action!=='velo_signup')fail(403,'Verificação de segurança inválida. Tente novamente.');
+}
+async function quota(db,ip,phone){
+  const now=Date.now(),hour=Math.floor(now/3600000),day=Math.floor(now/86400000);
+  const buckets=[['ip:'+hash(ip)+':'+hour,limits.ipPerHour],['phone:'+hash(phone.replace(/^55(?=\d{10,11}$)/,''))+':'+day,limits.phonePerDay],['global:'+day,limits.globalPerDay]];
+  await db.runTransaction(async tx=>{
+    const refs=buckets.map(([id])=>db.collection('velo_signup_limits').doc(id));
+    const snaps=await Promise.all(refs.map(ref=>tx.get(ref)));
+    if(snaps.some((s,i)=>Number(s.data()?.count||0)>=buckets[i][1]))fail(429,'Limite de cadastros atingido. Tente mais tarde.');
+    refs.forEach((ref,i)=>tx.set(ref,{count:Number(snaps[i].data()?.count||0)+1,expireAt:admin.firestore.Timestamp.fromMillis(now+2*86400000)}));
+  });
+}
+export default async function handler(req,res){
+  res.setHeader('Cache-Control','no-store, private');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  if(req.method==='GET')return res.status(200).json({enabled:!!enabled(),siteKey:enabled()?process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY:null});
+  if(req.method!=='POST')return res.status(405).end();
+  try{
+    if(!enabled())fail(503,'Cadastro automático ainda não disponível. Fale com nossa equipe.');
+    const origin=new URL(process.env.VELO_SIGNUP_ORIGIN);
+    if(origin.protocol!=='https:'||req.headers.origin!==origin.origin||String(req.headers.host||'').toLowerCase()!==origin.host.toLowerCase())fail(403,'Origem não autorizada.');
+    const body=req.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||JSON.stringify(body).length>8192)fail(400,'Dados inválidos.');
+    if(body.action==='begin'){
+      let input;try{input=parseSignup(body)}catch(error){fail(400,error.message)}
+      const ip=requestIp(req);
+      await verifyCaptcha(body.captcha,ip,origin.hostname);
+      const {db,auth}=services();
+      await quota(db,ip,input.phone);
+      const [byId,bySlug]=await Promise.all([db.collection('stores').doc(input.slug).get(),db.collection('stores').where('slug','==',input.slug).limit(1).get()]);
+      if(byId.exists||!bySlug.empty)fail(409,'Endereço indisponível. Escolha outro.');
+      let user;
+      try { user=await auth.createUser({email:input.email,password:input.password,displayName:input.owner,emailVerified:false}); }
+      catch(e){if(e.code==='auth/email-already-exists')fail(409,'Não foi possível criar esta conta. Se já possui cadastro, entre ou recupere a senha.');throw e;}
+      try{
+        await db.collection('velo_signup_intents').doc(user.uid).create({owner:input.owner,name:input.name,slug:input.slug,email:input.email,phone:input.phone,createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAtMs:Date.now()+limits.pendingHours*3600000,state:'pending'});
+      }catch(e){await auth.deleteUser(user.uid).catch(()=>{});throw e;}
+      return res.status(201).json({ok:true});
+    }
+    if(body.action==='complete'){
+      const token=String(req.headers.authorization||'').match(/^Bearer (.+)$/)?.[1];
+      if(!token)fail(401,'Entre com sua conta.');
+      const {db,auth}=services();
+      let claims;try{claims=await auth.verifyIdToken(token,true)}catch{fail(401,'Sessão inválida.')}
+      if(claims.email_verified!==true)fail(403,'Confirme seu e-mail antes de criar a loja.');
+      const user=await auth.getUser(claims.uid);
+      if(!user.emailVerified||user.disabled)fail(403,'Confirme seu e-mail.');
+      const intentRef=db.collection('velo_signup_intents').doc(user.uid),profileRef=db.collection('users').doc(user.uid);
+      const result=await db.runTransaction(async tx=>{
+        const [intentSnap,profile]=await Promise.all([tx.get(intentRef),tx.get(profileRef)]);
+        const intent=intentSnap.data();
+        if(!intent||intent.email!==String(user.email||'').toLowerCase())fail(403,'Cadastro não autorizado.');
+        const storeRef=db.collection('stores').doc(intent.slug),storeSnap=await tx.get(storeRef);
+        if(intent.state==='complete'&&storeSnap.exists&&storeSnap.data().ownerUid===user.uid&&profile.data()?.storeId===intent.slug)return {slug:intent.slug};
+        if(intent.state!=='pending'||Date.now()>intent.expiresAtMs)fail(410,'Cadastro expirado. Procure o suporte.');
+        if(profile.exists)fail(409,'Conta já vinculada. Procure o suporte.');
+        const alias=await tx.get(db.collection('stores').where('slug','==',intent.slug).limit(1));
+        if(storeSnap.exists||!alias.empty)fail(409,'Endereço não está mais disponível. Procure o suporte.');
+        const now=admin.firestore.FieldValue.serverTimestamp();
+        tx.create(storeRef,{slug:intent.slug,name:intent.name,ownerUid:user.uid,ownerEmail:intent.email,ownerPhone:intent.phone,active:true,isOpen:false,plan:'start',billingStatus:'teste',billingCycle:'mensal',createdAt:now,updatedAt:now,trialEndsAt:admin.firestore.Timestamp.fromMillis(Date.now()+30*86400000),signupSource:'self_service',schedule:{},faturasHistorico:[]});
+        tx.create(db.collection('settings').doc(intent.slug),{storeId:intent.slug,promoActive:false,promoBannerUrls:[]});
+        tx.create(profileRef,{email:intent.email,name:intent.owner,phone:intent.phone,role:'owner',storeId:intent.slug,createdAt:now,updatedAt:now});
+        tx.update(intentRef,{state:'complete',completedAt:now});
+        return {slug:intent.slug};
+      });
+      return res.status(200).json({ok:true,slug:result.slug,publicUrl:'https://'+result.slug+'.velodelivery.com.br',panelUrl:'/admin'});
+    }
+    fail(400,'Operação desconhecida.');
+  }catch(error){console.error('[self-signup]',error.status||error.code||'internal');return res.status(error.status||500).json({error:error.status?error.message:'Não foi possível concluir. Tente novamente.'});}
+}
