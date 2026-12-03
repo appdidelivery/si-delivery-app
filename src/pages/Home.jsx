@@ -19,6 +19,7 @@ import "react-responsive-carousel/lib/styles/carousel.min.css";
 import { getStoreIdFromHostname } from '../utils/domainHelper';
 import { ADDITIONAL_CATEGORY_ICONS, getSuggestedCategoryIconId } from '../lib/categoryIconCatalog';
 import { orderStoreCategories } from '../lib/storefrontCategoryOrder.js';
+import StorefrontFeatured from '../components/StorefrontFeatured.jsx';
 
 // =========================================================================
 // 🧠 MOTOR DE IA (E-E-A-T) - HUMANIZAÇÃO DE REVIEWS (INJETADO AQUI)
@@ -3889,6 +3890,8 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
           ))}
         </div>
       </div>
+
+      {activeCategory === 'all' && !searchTerm.trim() && <StorefrontFeatured storeId={storeId} theme={currentTheme} ingredients={ingredients} controlIngredients={marketingSettings?.enableIngredientsControl} onOpen={handleOpenProduct} />}
 
       {/* --- INÍCIO: VITRINE INTELIGENTE --- */}
       {(() => {
