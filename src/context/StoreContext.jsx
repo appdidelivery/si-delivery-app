@@ -22,7 +22,7 @@ export const StoreProvider = ({ children }) => {
       
       // 1. NOVA EXTRAÇÃO DE SLUG (Híbrida via domainHelper)
       const hostname = window.location.hostname;
-      let currentSlug = getStoreIdFromHostname();
+      let currentSlug = hostname === 'app.velodelivery.com.br' ? null : getStoreIdFromHostname();
 
       // 2. AMBIENTE DE DESENVOLVIMENTO
       if (hostname.includes('github.dev') || hostname === 'localhost') {
