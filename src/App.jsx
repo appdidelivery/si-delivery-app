@@ -18,6 +18,7 @@ import WhatsAppMetaConnect from './pages/WhatsAppMetaConnect';
 import MarketingAutomationStatus from './pages/MarketingAutomationStatus';
 import Tracking from './pages/Tracking';
 import Login from './pages/Login';
+import CadastroLoja from './pages/CadastroLoja';
 import AdminSaaS from './pages/AdminSaaS';
 import DriverPanel from './pages/DriverPanel';
 import InfluencerDashboard from './components/InfluencerDashboard'; // Ou './pages/InfluencerDashboard' dependendo de onde você salvou
@@ -222,6 +223,7 @@ function App() {
             <Route path="/track/:orderId" element={<Tracking />} />
             <Route path="/politicas" element={<Policies />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/cadastro" element={<CadastroLoja />} />
             <Route path="/driver/:storeId/:orderId" element={<DriverPanel />} />
             <Route path="/parceiro/:partnerId" element={<InfluencerDashboard />} />
             <Route path="/admin/mvp" element={<VeloLeanEngine />} />
