@@ -1,4 +1,5 @@
 import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
+import { assertCanonicalStoreAccess } from '../server/tenantAccess.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
 import sitemapHandler from '../server/apiHandlers/sitemap.js';
 import llmsHandler from '../server/apiHandlers/llms.js';
@@ -304,7 +305,11 @@ const PLAN_PRICES = {
     infinity: { monthly: 249.90, semestral: 1274.49 },
 };
 
-async function assertStoreAccess(user, storeId) {
+async function assertStoreAccess(user, storeId, permission = null) {
+    if (process.env.VELO_DATA_ISOLATION_VERIFIED === 'true') {
+        return assertCanonicalStoreAccess(db, user, storeId, permission);
+    }
+    // Compatibilidade temporária: remover após migração auditada dos vínculos.
     if (!user || !storeId) {
         const error = new Error('Acesso inválido.');
         error.statusCode = 401;
@@ -601,7 +606,7 @@ export default async function handler(req, res) {
     if (path === '/api/csi-whatsapp-waba-link') {
         res.setHeader('Cache-Control', 'private, no-store');
         if (req.method !== 'POST') return res.status(405).json({error:'Método não permitido.'});
-        await assertStoreAccess(req.user, 'csi');
+        await assertStoreAccess(req.user, 'csi', 'marketing');
         const wabaId = String(req.body?.wabaId || '').trim();
         if (!/^[0-9]{6,30}$/.test(wabaId)) return res.status(400).json({success:false,error:'WABA ID inválido. Use apenas números.'});
         const ref = db.collection('settings').doc('csi');
@@ -644,7 +649,7 @@ export default async function handler(req, res) {
     if (path === '/api/csi-marketing-control') {
         res.setHeader('Cache-Control', 'private, no-store');
         if (req.method !== 'POST') return res.status(405).json({success:false,error:'Método não permitido.'});
-        await assertStoreAccess(req.user, 'csi');
+        await assertStoreAccess(req.user, 'csi', 'marketing');
         const action = String(req.body?.action || '');
         if (!['activate','pause'].includes(action)) {
             return res.status(400).json({success:false,error:'Ação inválida.'});
@@ -739,7 +744,7 @@ export default async function handler(req, res) {
     if (path === '/api/csi-consent-reconciliation') {
         res.setHeader('Cache-Control', 'private, no-store');
         if (req.method !== 'GET') return res.status(405).json({success:false,error:'Método não permitido.'});
-        await assertStoreAccess(req.user, 'csi');
+        await assertStoreAccess(req.user, 'csi', 'marketing');
         const deadlineMs = Date.now() + 40_000;
         const scanCsiReconciliationCollection = async (name, max, fields) => {
             const rows = [];
@@ -787,7 +792,7 @@ export default async function handler(req, res) {
         if (req.method !== 'GET') return res.status(405).json({ error: 'Método não permitido.' });
         const statusStoreId = String(req.query?.storeId || 'csi');
         if (statusStoreId !== 'csi') return res.status(403).json({ error: 'Piloto exclusivo da CSI.' });
-        await assertStoreAccess(req.user, statusStoreId);
+        await assertStoreAccess(req.user, statusStoreId, 'marketing');
         const day = brazilDayKey();
         const [settingsDoc, usageDoc, storeDoc] = await Promise.all([
             db.collection('settings').doc(statusStoreId).get(),
@@ -1036,7 +1041,7 @@ export default async function handler(req, res) {
         }
 
         try {
-            await assertStoreAccess(req.user, requestedStoreId);
+            await assertStoreAccess(req.user, requestedStoreId, 'integrations');
         } catch (error) {
             return res.status(error.statusCode || 403).json({
                 success: false,
@@ -1138,7 +1143,7 @@ export default async function handler(req, res) {
         if (!storeId) return res.status(400).json({ error: 'Loja não informada.' });
         let amount;
         try {
-            await assertStoreAccess(req.user, storeId);
+            await assertStoreAccess(req.user, storeId, 'finance');
             amount = await resolveSubscriptionAmount({ storeId, invoiceId, plan, cycle });
         } catch (error) {
             return res.status(error.statusCode || 400).json({ error: error.message });
@@ -1204,7 +1209,7 @@ export default async function handler(req, res) {
         if (!storeId) return res.status(400).json({ error: 'Loja não informada.' });
         let amount;
         try {
-            await assertStoreAccess(req.user, storeId);
+            await assertStoreAccess(req.user, storeId, 'finance');
             amount = await resolveSubscriptionAmount({ storeId, invoiceId, plan, cycle });
         } catch (error) {
             return res.status(error.statusCode || 400).json({ error: error.message });
@@ -1291,7 +1296,7 @@ export default async function handler(req, res) {
         if (!storeId) return res.status(400).json({ error: 'Loja não informada.' });
         let amount;
         try {
-            await assertStoreAccess(req.user, storeId);
+            await assertStoreAccess(req.user, storeId, 'finance');
             amount = await resolveSubscriptionAmount({ storeId, invoiceId, plan, cycle });
         } catch (error) {
             return res.status(error.statusCode || 400).json({ error: error.message });
@@ -2512,7 +2517,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
 
         try {
             // Segurança multi-tenant: um usuário autenticado só pode operar a própria loja.
-            await assertStoreAccess(req.user, storeId);
+            await assertStoreAccess(req.user, storeId, 'marketing');
             // 🚨 BLINDAGEM DE COTA: Usa o Cache em Memória RAM da Vercel (Reduz 99% das leituras)
             let settingsData = null;
             const cacheKey = `settings_wa_${storeId}`;
@@ -8326,7 +8331,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             const periodDays = days ? Number(days) : 30;
             const startDateStr = `${periodDays}daysAgo`;
 
-            await assertStoreAccess(req.user, storeId);
+            await assertStoreAccess(req.user, storeId, 'analytics');
             if (!/^\d+$/.test(String(measurementId))) return res.status(400).json({ error: 'Propriedade GA4 inválida.' });
             const activeToken = await getConnectedAnalyticsToken(db, storeId, measurementId, req.user) || await getGoogleAuthToken(storeId);
 
