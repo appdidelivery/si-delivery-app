@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { db } from '../services/firebase';
 import { collection, query, onSnapshot, addDoc, updateDoc, doc, deleteDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { NewProspect, ProspectWhatsApp } from '../components/ProspectWhatsApp';
+import {SDR_SOURCE,safeHttps} from '../lib/veloSdrDiscovery.js';
 import { disposition, eligibleSlot, normalizePhone, whatsappLink } from '../lib/prospectWhatsApp.js';
 import { Search, Loader2, Send, Phone, MapPin, User, Settings, ArrowRight, ArrowLeft, Trash2, CheckCircle2, MessageCircle, Star, Store, Clock, Tag, X, CalendarClock, TrendingUp, AlertCircle, Target } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -300,6 +301,14 @@ export default function ProspeccaoKanban() {
                         </div>
                     )}
                 </div>
+
+                {lead.source === SDR_SOURCE && lead.sdrEvidence?.note && (
+                    <div className="mt-1 rounded-md border border-emerald-100 bg-emerald-50/70 px-2 py-1.5 text-[10px] leading-snug text-emerald-950">
+                        <div className="font-extrabold">Encontrado pelo SDR</div>
+                        <p className="mt-0.5">{lead.sdrEvidence.note}</p>
+                        {safeHttps(lead.sourceUrl) && <a className="mt-1 inline-block font-bold underline" href={lead.sourceUrl} target="_blank" rel="noopener noreferrer">Ver ficha pública</a>}
+                    </div>
+                )}
 
                 {lead.status === 'discarded' && (
                     <div className="mt-2 bg-slate-200 border border-slate-300 rounded-md p-2 flex items-center justify-center text-[10px] text-slate-700 font-bold w-full uppercase tracking-wider">
