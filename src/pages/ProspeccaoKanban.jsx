@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../services/firebase';
-import { collection, query, onSnapshot, addDoc, updateDoc, doc, deleteDoc, serverTimestamp } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
-import { Search, Loader2, Send, Phone, MapPin, User, Settings, ArrowRight, ArrowLeft, Trash2, CheckCircle2, MessageCircle, Star, Store, Clock, Tag, MessageSquareText, ExternalLink, X, CalendarClock, TrendingUp, AlertCircle, Target } from 'lucide-react';
+import { collection, query, onSnapshot, addDoc, updateDoc, doc, deleteDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
+import { NewProspect, ProspectWhatsApp } from '../components/ProspectWhatsApp';
+import { disposition, eligibleSlot, normalizePhone, whatsappLink } from '../lib/prospectWhatsApp.js';
+import { Search, Loader2, Send, Phone, MapPin, User, Settings, ArrowRight, ArrowLeft, Trash2, CheckCircle2, MessageCircle, Star, Store, Clock, Tag, X, CalendarClock, TrendingUp, AlertCircle, Target } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ProspectChat from '../components/ProspectChat'; // <-- Importando o Chat
 import CentralOmnichannel from '../components/CentralOmnichannel'; // <-- Importando a Central Omnichannel
@@ -29,25 +30,12 @@ export default function ProspeccaoKanban() {
     // NOVO: Controle do Modal de Abordagem Manual
     const [approachLead, setApproachLead] = useState(null);
 
-   // NOVO: Textos de Prospecção Prontos (Com 'templateName' para a API Oficial)
-    const PROMO_TEMPLATES = [
-        {
-            title: "🔥 Permissão para Áudio (Conversão Máxima)",
-            templateName: "crm_audio_v1", // <-- Nome exato aprovado na Meta
-            text: "Oi [Nome], tudo bem? Encontrei a [Nicho] de vocês aqui e notei uma falha grave na forma como vocês estão ranqueando contra a concorrência no delivery da cidade. Posso te mandar um áudio de 30 seg explicando?"
-        },
-        {
-            title: "💰 Tirar do iFood (Dor Financeira)",
-            templateName: "crm_ifood_v1", // <-- Nome exato aprovado na Meta
-            text: "Opa [Nome], tudo bem? Vi que vocês estão fortes no iFood, mas me tire uma dúvida: Vocês já têm uma forma de não perder os 27% de taxa em clientes que já são fiéis a vocês, ou todo pedido paga pedágio pra eles?"
-        },
-        {
-            title: "⏰ Foco em Agilidade (Sem Cardápio)",
-            templateName: "crm_sem_site_v1", // <-- Nome exato aprovado na Meta
-            text: "Fala [Nome]! Vi a página de vocês no Google e não achei o link do cardápio digital. Vocês ainda perdem tempo tirando pedido via texto sexta à noite? Isso cria gargalo. Tenho um sistema que automatiza isso hoje pra você."
-        }
-    ];
-    
+    const [addingLead, setAddingLead] = useState(false);
+    const [clock, setClock] = useState(() => new Date());
+    useEffect(() => {
+        const pulse = setInterval(() => setClock(new Date()), 15000);
+        return () => clearInterval(pulse);
+    }, []);
     // Carregar leads do Firebase
     useEffect(() => {
         const q = query(collection(db, 'leads_prospeccao'));
@@ -193,82 +181,44 @@ export default function ProspeccaoKanban() {
         }
     };
 
-    const handleSendColdMessage = (lead) => setApproachLead(lead);
-
-  // 4. Disparar Meta Cloud API (Com Token Fresco do Firebase)
-    const executeManualApproach = async (templateObj) => {
-        if (!approachLead || !templateObj.templateName) {
-            alert("Erro: O lead não foi selecionado ou o template não possui um nome cadastrado.");
-            return;
+    const liveApproach = leads.find(lead => lead.id === approachLead?.id);
+    const leadRef = (id) => doc(db, 'leads_prospeccao', id);
+    async function createManualLead(form) {
+        const phone = normalizePhone(form.phone), name = form.name.trim();
+        if (!phone || !name) throw Error('Informe nome e telefone comercial brasileiro.');
+        if (leads.some(lead => normalizePhone(lead.phone) === phone)) throw Error('Este telefone já está no funil. Abra o cartão existente.');
+        let website = '';
+        if (form.website.trim()) {
+            let url;
+            try { url = new URL(form.website); } catch { throw Error('A fonte precisa ser um link HTTPS válido.'); }
+            if (url.protocol !== 'https:' || url.username || url.password) throw Error('A fonte precisa ser um link HTTPS público.');
+            website = url.href;
         }
-
-        try {
-            const firstName = approachLead.name ? approachLead.name.split(' ')[0] : 'pessoal';
-            const categoryName = approachLead.category && approachLead.category !== 'Desconhecido' ? approachLead.category.toLowerCase() : 'loja';
-            
-            let cleanPhone = String(approachLead.phone).replace(/\D/g, '');
-            if (cleanPhone.length >= 10 && !cleanPhone.startsWith('55')) cleanPhone = `55${cleanPhone}`;
-
-            // 🛡️ BUSCA O TOKEN OFICIAL DIRETO DO MOTOR DO FIREBASE (Fura a Blindagem A2 com autorização)
-            const auth = getAuth();
-            let token = '';
-            if (auth.currentUser) {
-                token = await auth.currentUser.getIdToken(true); // Pega token fresquinho, ignorando cache
-            } else {
-                throw new Error("Você precisa estar logado no sistema para disparar mensagens.");
-            }
-            
-            const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-            const baseUrl = isLocal ? 'https://app.velodelivery.com.br' : '';
-
-            console.log(`[Disparo] Chamando backend em: ${baseUrl || 'URL Relativa (Produção)'}/api/whatsapp-send`);
-
-            // Dispara para a rota API
-            const res = await fetch(`${baseUrl}/api/whatsapp-send`, {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}` 
-                },
-                body: JSON.stringify({
-                    action: 'send_template',
-                    storeId: 'main-app', 
-                    toPhone: cleanPhone,
-                    templateName: templateObj.templateName,
-                    variables: [firstName, categoryName] 
-                })
-            });
-
-            const rawResponse = await res.text();
-
-            if (!res.ok) {
-                let errorMsg = `Erro ${res.status} no servidor.`;
-                try {
-                    const errorJson = JSON.parse(rawResponse);
-                    // Puxa a fofoca exata do que a Meta reclamou
-                    const motivoDaMeta = errorJson.details?.error?.message || JSON.stringify(errorJson.details);
-                    errorMsg = `${errorJson.error}\n\nMotivo da Meta:\n${motivoDaMeta}`;
-                } catch(e) {
-                    errorMsg = `O Servidor Online recusou a conexão.`;
-                }
-                throw new Error(errorMsg);
-            }
-
-            const data = JSON.parse(rawResponse);
-
-            if (data.success) {
-                await handleChangeStatus(approachLead.id, 'contacted');
-                setActiveChatLead(approachLead); 
-                setApproachLead(null);
-            } else {
-                throw new Error(data.error || 'A Meta rejeitou o disparo. Verifique se o template está aprovado.');
-            }
-
-        } catch (error) {
-            alert(`⚠️ Erro ao disparar mensagem:\n\n${error.message}`);
-            console.error("Stack Trace do Erro:", error);
-        }
-    };
+        await runTransaction(db, async trx => {
+            const ref = leadRef('manual-' + phone);
+            if ((await trx.get(ref)).exists()) throw Error('Este telefone já está no funil.');
+            trx.set(ref, {name, phone, website, category:form.category.trim(), status:'extracted', createdAt:serverTimestamp(), source:'manual'});
+        });
+    }
+    async function saveWhatsApp(lead, values) {
+        await runTransaction(db, async trx => {
+            const ref = leadRef(lead.id), snapshot = await trx.get(ref);
+            const current = snapshot.data();
+            if (!current || disposition(current)==='blocked') throw Error('Este contato não está mais disponível para abordagem.');
+            const phone = normalizePhone(current.phone);
+            if (!whatsappLink(phone,values.message) || !eligibleSlot(values.scheduledFor)) throw Error('Confira telefone, mensagem e janela de segunda a quarta.');
+            const old = current.whatsappPlan?.consent;
+            const consent = values.consent ? {source:values.consent, at:old?.source===values.consent&&current.whatsappPlan?.phone===phone&&old?.at ? old.at : serverTimestamp()} : null;
+            trx.update(ref, {whatsappPlan:{phone,message:values.message,scheduledFor:values.scheduledFor,timezone:'America/Sao_Paulo',consent},updatedAt:serverTimestamp()});
+        });
+    }
+    async function markManualSent(lead) {
+        await runTransaction(db, async trx => {
+            const ref = leadRef(lead.id), snap = await trx.get(ref), current=snap.data();
+            if (!current || ['blocked','no-consent','unprepared'].includes(disposition(current)) || current.whatsappPlan?.message!==lead.whatsappPlan?.message) throw Error('A abordagem mudou. Confira o cartão.');
+            trx.update(ref, {status:'contacted',manualWhatsappSentAt:serverTimestamp(),updatedAt:serverTimestamp(),snoozeUntil:null});
+        });
+    }
 
     const handleDelete = async (leadId) => {
         if (window.confirm('Excluir este lead definitivamente?')) {
@@ -303,14 +253,12 @@ export default function ProspeccaoKanban() {
             }
         }
 
-        // Inteligência 2: Semáforo de Horário
-        const currentHour = new Date().getHours();
-        let timingStatus = null;
-        if (lead.status === 'extracted') {
-            if (currentHour >= 11 && currentHour <= 14) timingStatus = { text: 'Pico Almoço (Evite)', class: 'bg-red-50 text-red-600 border-red-200' };
-            else if (currentHour >= 18 && currentHour <= 23) timingStatus = { text: 'Pico Jantar (Evite)', class: 'bg-red-50 text-red-600 border-red-200' };
-            else if (currentHour >= 14 && currentHour <= 17) timingStatus = { text: 'Sinal Verde 🟢', class: 'bg-green-50 text-green-700 border-green-300 ring-1 ring-green-400' };
-        }
+        const stage = disposition(lead, clock);
+        const timingStatus = lead.status === 'extracted' && lead.whatsappPlan
+            ? stage === 'ready'
+                ? { text:'WhatsApp pronto', class:'bg-green-50 text-green-700 border-green-300' }
+                : { text:stage==='no-consent'?'Aguardando autorização':stage==='scheduled'?'Abordagem agendada':'Revisar abordagem', class:'bg-amber-50 text-amber-700 border-amber-200' }
+            : null;
 
         return (
             <motion.div layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={`bg-white p-4 rounded-2xl shadow-sm border ${cardBorder} flex flex-col gap-2 relative group transition-all`}>
@@ -378,9 +326,9 @@ export default function ProspeccaoKanban() {
                         )}
                     </div>
 
-                    {lead.status === 'extracted' && lead.phone && (
-                        <button onClick={() => handleSendColdMessage(lead)} className="bg-blue-600 text-white text-[10px] font-black uppercase px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-blue-700 active:scale-95 shadow-sm">
-                            <Send size={12}/> Abordar
+                    {lead.status === 'extracted' && normalizePhone(lead.phone) && stage !== 'blocked' && (
+                        <button onClick={() => setApproachLead(lead)} className="bg-blue-600 text-white text-[10px] font-black uppercase px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-blue-700 active:scale-95 shadow-sm">
+                            <Send size={12}/> Preparar WhatsApp
                         </button>
                     )}
                     
@@ -431,6 +379,7 @@ export default function ProspeccaoKanban() {
                     </form>
             </header>
 
+            {activeView === 'funil' && <div className="px-6 py-2 bg-slate-100"><button type="button" className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-bold text-white" onClick={() => setAddingLead(true)}>Adicionar contato comercial</button></div>}
             {/* Abas de Navegação do CRM */}
             <div className="bg-white border-b border-slate-200 px-6 flex gap-6 shrink-0 relative z-20">
                 <button 
@@ -596,64 +545,10 @@ export default function ProspeccaoKanban() {
                </div>
             </main>
 
-            {/* MODAL DE ABORDAGEM MANUAL (WHATSAPP WEB) */}
-            <AnimatePresence>
-                {approachLead && (
-                    <motion.div 
-                        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
-                    >
-                        <motion.div 
-                            initial={{ scale: 0.95, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 20 }}
-                            className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col border border-slate-200"
-                        >
-                            {/* Header */}
-                            <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                                <div>
-                                    <h3 className="text-slate-800 font-black uppercase tracking-widest text-sm flex items-center gap-2">
-                                        <MessageSquareText size={16} className="text-blue-600" />
-                                        Escolher Abordagem
-                                    </h3>
-                                    <p className="text-[10px] text-slate-500 font-bold mt-1 uppercase tracking-wider">
-                                        Destino: <span className="text-blue-600">{approachLead.name}</span> ({approachLead.phone})
-                                    </p>
-                                </div>
-                                <button onClick={() => setApproachLead(null)} className="text-slate-400 hover:text-slate-700 transition-colors bg-white p-2 rounded-full shadow-sm">
-                                    <X size={16} />
-                                </button>
-                            </div>
-                            
-                            {/* Templates de Mensagem */}
-                            <div className="p-4 flex flex-col gap-3 max-h-[60vh] overflow-y-auto custom-scrollbar">
-                                <p className="text-xs text-slate-500 font-medium mb-2">
-                                    Clique em uma das mensagens abaixo. O sistema vai preencher os dados do lead e abrir seu WhatsApp Web ou App.
-                                </p>
-
-                                {PROMO_TEMPLATES.map((template, idx) => (
-                                    <button 
-                                        key={idx}
-                                        onClick={() => executeManualApproach(template)}
-                                        className="text-left bg-white border border-slate-200 p-4 rounded-2xl hover:border-blue-400 hover:ring-2 hover:ring-blue-100 transition-all group relative"
-                                    >
-                                        <h4 className="font-black text-slate-800 text-xs uppercase tracking-widest mb-2 flex justify-between items-center">
-                                            {template.title}
-                                            <ExternalLink size={14} className="text-slate-300 group-hover:text-blue-500 transition-colors" />
-                                        </h4>
-                                        <p className="text-sm text-slate-600 leading-relaxed">
-                                            {template.text
-                                                .replace(/\[Nome\]/gi, `<strong class="text-blue-600">${approachLead.name?.split(' ')[0] || 'pessoal'}</strong>`)
-                                                .replace(/\[Nicho\]/gi, `<strong class="text-blue-600">${approachLead.category !== 'Desconhecido' ? approachLead.category : 'loja'}</strong>`)
-                                            }
-                                        </p>
-                                        {/* Apenas para renderizar o negrito nas variáveis dinâmicas */}
-                                        <div dangerouslySetInnerHTML={{ __html: '' }} />
-                                    </button>
-                                ))}
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
+            {liveApproach && <ProspectWhatsApp key={liveApproach.id} lead={liveApproach} now={clock}
+                onClose={() => setApproachLead(null)} onSave={values => saveWhatsApp(liveApproach, values)}
+                onSent={() => markManualSent(liveApproach)}/>}
+            {addingLead && <NewProspect onClose={() => setAddingLead(false)} onCreate={createManualLead}/>}
 
         </div>
     );
