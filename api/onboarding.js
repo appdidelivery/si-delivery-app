@@ -55,7 +55,7 @@ export default async function handler(req,res){
       try { user=await auth.createUser({email:input.email,password:input.password,displayName:input.owner,emailVerified:false}); }
       catch(e){if(e.code==='auth/email-already-exists')fail(409,'Não foi possível criar esta conta. Se já possui cadastro, entre ou recupere a senha.');throw e;}
       try{
-        await db.collection('velo_signup_intents').doc(user.uid).create({owner:input.owner,name:input.name,slug:input.slug,email:input.email,phone:input.phone,createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAtMs:Date.now()+limits.pendingHours*3600000,state:'pending'});
+        await db.collection('velo_signup_intents').doc(user.uid).create({owner:input.owner,name:input.name,slug:input.slug,email:input.email,phone:input.phone,createdAt:admin.firestore.FieldValue.serverTimestamp(),expiresAtMs:Date.now()+limits.pendingHours*3600000,state:'pending',termsAcceptedAt:admin.firestore.FieldValue.serverTimestamp()});
       }catch(e){await auth.deleteUser(user.uid).catch(()=>{});throw e;}
       return res.status(201).json({ok:true});
     }
