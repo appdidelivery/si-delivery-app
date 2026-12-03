@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // CANDIDATO DE HOMOLOGAÇÃO — não publicar antes da migração de clientes,
+    // checkout, motoboys, projeções públicas e membros revisados.
+    function verified() {
+      return request.auth != null && request.auth.token.get('email_verified', false) == true;
+    }
+    function platform() {
+      return verified() && (request.auth.token.get('admin', false) == true ||
+        request.auth.token.get('superAdmin', false) == true);
+    }
+    function memberPath(storeId) {
+      return /databases/$(database)/documents/velo_access/$(request.auth.uid)/stores/$(storeId);
+    }
+    function member(storeId) {
+      return verified() && storeId is string && exists(memberPath(storeId)) &&
+        get(memberPath(storeId)).data.get('active', false) == true;
+    }
+    function allowed(storeId, permission) {
+      return platform() || (member(storeId) &&
+        (get(memberPath(storeId)).data.get('role', '') == 'owner' ||
+         get(memberPath(storeId)).data.get('permissions', {}).get(permission, false) == true));
+    }
+    function oldTenant(permission) {
+      return allowed(resource.data.storeId, permission);
+    }
+    function newTenant(permission) {
+      return allowed(request.resource.data.storeId, permission);
+    }
+    function sameTenant() {
+      return resource.data.storeId == request.resource.data.storeId;
+    }
+    function ownCustomer() {
+      return verified() && resource.data.get('customerUid', '') == request.auth.uid;
+    }
+    // Somente Admin SDK cria/revoga vínculos e provisiona lojas.
+    match /velo_access/{uid}/stores/{storeId} {
+      allow get, list: if platform() || (verified() && request.auth.uid == uid);
+      allow write: if false;
+    }
+    match /users/{uid} {
+      allow get: if platform() || (verified() && request.auth.uid == uid);
+      allow list, write: if false;
+    }
+    match /velo_signup_intents/{id} { allow read, write: if false; }
+    match /velo_signup_limits/{id} { allow read, write: if false; }
+    // Documentos públicos separados, gerados por servidor com allowlist.
+    match /public_stores/{storeId} {
+      allow get: if true;
+      allow list, write: if false;
+      match /{kind}/{id} {
+        allow read: if kind in ['products', 'categories', 'banners', 'shipping_rates'];
+        allow write: if false;
+      }
+    }
+    // Os documentos legados misturam campos públicos, administrativos e financeiros.
+    match /stores/{storeId} {
+      allow get: if allowed(storeId, 'store_settings');
+      allow list, create, delete: if false;
+      allow update: if allowed(storeId, 'store_settings') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name','slugDisplayName','logoUrl','storeLogoUrl','storeBannerUrl','primaryColor',
+          'whatsapp','slogan','message','isOpen','schedule'
+        ]);
+      match /analytics/{dateId} {
+        allow read: if allowed(storeId, 'analytics');
+        allow write: if false;
+      }
+    }
+    match /settings/{storeId} {
+      allow get: if allowed(storeId, 'store_settings');
+      allow list, write: if false;
+      match /private/{docId} { allow read, write: if false; }
+    }
+    match /{kind}/{id} {
+      // Este match só concede permissões às coleções explicitamente enumeradas.
+      allow read: if kind in ['products','categories','shipping_rates','banners','coupons','ingredients'] && oldTenant('catalog');
+      allow create: if kind in ['products','categories','shipping_rates','banners','coupons','ingredients'] && newTenant('catalog');
+      allow update: if kind in ['products','categories','shipping_rates','banners','coupons','ingredients'] && oldTenant('catalog') && sameTenant();
+      allow delete: if kind in ['products','categories','shipping_rates','banners','coupons','ingredients'] && oldTenant('catalog');
+      allow read: if kind in ['customers','store_customers','abandoned_carts','partners','reviews','loyalty_missions','loyalty_redemptions'] && oldTenant('customers');
+      allow read: if kind in ['pos_logs','withdrawals','stats','fiado_payments','wallets','loyalty_ledger'] && oldTenant('finance');
+      allow read: if kind == 'team' && oldTenant('team');
+      allow read: if kind in ['leads_prospeccao','whatsapp_inbound','whatsapp_sessions','blocked_contacts'] && oldTenant('marketing');
+      // Escritas sensíveis serão realizadas exclusivamente por APIs autorizadas.
+    }
+    match /orders/{id} {
+      allow get: if oldTenant('orders') || ownCustomer();
+      allow list: if oldTenant('orders') || ownCustomer();
+      allow write: if false;
+    }
+    match /carts/{id} {
+      allow get: if ownCustomer() || oldTenant('orders');
+      allow list: if oldTenant('orders');
+      allow write: if false;
+    }
+    // Sem acesso público aos documentos que contêm PII, pagamentos ou localização.
+    match /system/{document=**} { allow read: if true; allow write: if false; }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
