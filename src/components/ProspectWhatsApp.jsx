@@ -6,13 +6,13 @@ const input='w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const button='rounded-xl bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-40';
 const subtle='rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40';
 const formatSlot=value=>value?.replace(/^(\d{4})-(\d{2})-(\d{2})T/,'$3/$2/$1 às ')||'';
-export function ProspectWhatsApp({lead, now, onClose, onSave, onSent}){
-  const saved=lead.whatsappPlan;
+export function ProspectWhatsApp({lead, now, onClose, onSave, onSent, initialOpened=false}){
+  const saved=lead.whatsappPlan?.phone===normalizePhone(lead.phone)?lead.whatsappPlan:null;
   const [message,setMessage]=useState(saved?.message||offerMessage(lead.name));
   const [scheduledFor,setScheduled]=useState(saved?.scheduledFor||nextSlot(now));
   const [consent,setConsent]=useState(Boolean(saved?.consent));
   const [consentSource,setSource]=useState(saved?.consent?.source||'');
-  const [opened,setOpened]=useState(false);
+  const [opened,setOpened]=useState(initialOpened);
   const [busy,setBusy]=useState(false);
   const [note,setNote]=useState('');
   const [error,setError]=useState('');
@@ -48,7 +48,7 @@ export function ProspectWhatsApp({lead, now, onClose, onSave, onSent}){
         {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{note&&<p role="status" className="text-sm text-emerald-700">{note}</p>}
         <div className="flex flex-wrap gap-2">
           {!opened&&<button type="button" className={subtle} disabled={busy||!changed||!valid||disabled} onClick={save}>Salvar abordagem</button>}
-          {link&&!busy&&<a href={link} target="_blank" rel="noopener noreferrer" className={button} onClick={()=>setOpened(true)}>Abrir WhatsApp <ExternalLink size={13} className="inline"/></a>}
+          {link&&!busy&&<a href={link} target="_blank" rel="noopener noreferrer" className={button} onClick={e=>{if(disposition(lead,new Date())!=='ready'){e.preventDefault();return;}setOpened(true);}}>Abrir WhatsApp <ExternalLink size={13} className="inline"/></a>}
           {opened&&<button type="button" className={button} disabled={busy||stage==='blocked'} onClick={sent}>Marcar como enviado</button>}
         </div>
         {opened?<p className="text-xs text-slate-600">Só marque se você apertou Enviar no WhatsApp.</p>:!link&&stage==='scheduled'&&<p className="text-xs text-slate-600">O botão libera na janela de abordagem a partir de {formatSlot(saved?.scheduledFor)}.</p>}

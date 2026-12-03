@@ -291,6 +291,9 @@ export default function ProspeccaoKanban() {
                             <AlertCircle size={10} /> {timingStatus.text}
                         </div>
                     )}
+                    {lead.status === 'extracted' && lead.whatsappPlan?.scheduledFor && (
+                        <span className="text-[10px] text-slate-600" title="Horário de Brasília">{lead.whatsappPlan.scheduledFor.replace(/^(\d{4})-(\d{2})-(\d{2})T/, '$3/$2 às ')}</span>
+                    )}
                     {lead.isOpen !== null && lead.isOpen !== undefined && !timingStatus && (
                         <div className={`flex items-center gap-1 text-[9px] font-extrabold px-2 py-0.5 rounded-md border shadow-sm ${lead.isOpen ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`}>
                             <Clock size={10} /> {lead.isOpen ? 'Aberto Agora' : 'S.I / Fechado'}
@@ -326,7 +329,14 @@ export default function ProspeccaoKanban() {
                         )}
                     </div>
 
-                    {lead.status === 'extracted' && normalizePhone(lead.phone) && stage !== 'blocked' && (
+                    {stage === 'ready' && (
+                        <a href={whatsappLink(lead.phone, lead.whatsappPlan.message)} target="_blank" rel="noopener noreferrer"
+                           onClick={e => { if (disposition(lead,new Date()) !== 'ready') { e.preventDefault(); return; } setApproachLead({id:lead.id, opened:true}); }}
+                           className="bg-green-700 text-white text-[10px] font-black uppercase px-3 py-1.5 rounded-lg flex items-center gap-1">
+                            <MessageCircle size={12}/> Abrir WhatsApp
+                        </a>
+                    )}
+                    {lead.status === 'extracted' && normalizePhone(lead.phone) && stage !== 'blocked' && stage !== 'ready' && (
                         <button onClick={() => setApproachLead(lead)} className="bg-blue-600 text-white text-[10px] font-black uppercase px-3 py-1.5 rounded-lg flex items-center gap-1 hover:bg-blue-700 active:scale-95 shadow-sm">
                             <Send size={12}/> Preparar WhatsApp
                         </button>
@@ -545,7 +555,7 @@ export default function ProspeccaoKanban() {
                </div>
             </main>
 
-            {liveApproach && <ProspectWhatsApp key={liveApproach.id} lead={liveApproach} now={clock}
+            {liveApproach && <ProspectWhatsApp key={liveApproach.id} lead={liveApproach} now={clock} initialOpened={Boolean(approachLead?.opened)}
                 onClose={() => setApproachLead(null)} onSave={values => saveWhatsApp(liveApproach, values)}
                 onSent={() => markManualSent(liveApproach)}/>}
             {addingLead && <NewProspect onClose={() => setAddingLead(false)} onCreate={createManualLead}/>}

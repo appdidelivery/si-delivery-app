@@ -34,3 +34,13 @@ test('prefills only a wa.me link; special characters are preserved as text',()=>
   assert.equal(link.pathname,'/5548996030835');
   assert.equal(link.searchParams.get('text'),m);
 });
+
+test('CRM buttons use manual links and never call a send endpoint',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const page=readFileSync(new URL('../src/pages/ProspeccaoKanban.jsx',import.meta.url),'utf8');
+  const form=readFileSync(new URL('../src/components/ProspectWhatsApp.jsx',import.meta.url),'utf8');
+  assert.doesNotMatch(page+form,/whatsapp-send|send_template/);
+  assert.match(page,/disposition\(lead,new Date\(\)\) !== 'ready'/);
+  assert.match(form,/Marcar como enviado/);
+  assert.match(form,/phone===normalizePhone\(lead.phone\)/);
+});
