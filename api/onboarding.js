@@ -86,7 +86,7 @@ return async function handler(req,res){
         tx.create(storeRef,{slug:intent.slug,name:intent.name,ownerUid:user.uid,ownerEmail:intent.email,ownerPhone:intent.phone,active:true,isOpen:false,plan:'start',billingStatus:'teste',billingCycle:'mensal',createdAt:now,updatedAt:now,trialEndsAt:admin.firestore.Timestamp.fromMillis(Date.now()+30*86400000),signupSource:'self_service',schedule:{},faturasHistorico:[]});
         tx.create(publicRef,{name:intent.name,slug:intent.slug,isOpen:false,createdAt:now});
         tx.create(db.collection('settings').doc(intent.slug),{storeId:intent.slug,promoActive:false,promoBannerUrls:[]});
-        tx.create(profileRef,{email:intent.email,name:intent.owner,phone:intent.phone,role:'owner',storeId:intent.slug,createdAt:now,updatedAt:now});
+        tx.create(profileRef,{email:intent.email,name:intent.owner,phone:intent.phone,role:'owner',storeId:intent.slug,signupSource:'self_service',createdAt:now,updatedAt:now});
         tx.create(accessRef,{role:'owner',active:true,createdAt:now,source:'verified_self_signup'});
         tx.update(intentRef,{state:'complete',completedAt:now});
         return {slug:intent.slug};
