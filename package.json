@@ -12,7 +12,7 @@
     "test:banners": "node --test tests/storefront-banner-layout.test.mjs",
     "test:google-connect": "node --test tests/googleConnect.test.mjs tests/googlePurchase.test.mjs",
     "test:categories": "node --test tests/storefront-category-order.test.mjs",
-    "test:signup": "node --test tests/store-signup.test.mjs",
+    "test:signup": "node --test tests/store-signup.test.mjs tests/signup-config.test.mjs",
     "test:tenant": "node --test tests/tenant-access.test.mjs"
   },
   "dependencies": {
