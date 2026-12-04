@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {onAuthStateChanged,signOut} from 'firebase/auth';
+import {onAuthStateChanged,signOut,signInWithEmailAndPassword,sendPasswordResetEmail,reload} from 'firebase/auth';
 import {doc,getDocFromServer} from 'firebase/firestore';
 import {auth,db} from './services/firebase';
 import CadastroLoja from './pages/CadastroLoja';
@@ -30,27 +30,60 @@ function IsolationCheck({storeId,user}){
  {result&&!result.error&&<div role="status" className="text-sm space-y-1"><p>Minha loja: {result.own?'ACESSO OK':'FALHA'}</p><p>Vitrine da outra loja: {result.publicOther?'ACESSO PÚBLICO OK':'INCONCLUSIVO'}</p>{result.checks.map(c=><p key={c.name}>Dados privados ({c.name}): {c.label}</p>)}<p className="font-bold">{result.own&&result.publicOther&&result.checks.every(c=>c.ok)?'ISOLAMENTO APROVADO':'ISOLAMENTO NÃO VALIDADO'}</p></div>}
  </div>
 }
+function Login(){
+ const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[ready,setReady]=useState(false);
+ useEffect(()=>onAuthStateChanged(auth,u=>{if(u)location.replace('/admin');else setReady(true)}),[]);
+ async function submit(e){
+  e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');
+  try{await signInWithEmailAndPassword(auth,email.trim(),password);setPassword('');location.replace('/admin')}
+  catch(e){setError(['auth/invalid-credential','auth/wrong-password','auth/user-not-found','auth/invalid-login-credentials'].includes(e.code)?'E-mail ou senha incorretos. Confira os dados ou recupere sua senha.':e.code==='auth/too-many-requests'?'Muitas tentativas. Tente novamente mais tarde.':'Não foi possível entrar. Verifique sua conexão.')}
+  finally{setBusy(false)}
+ }
+ async function reset(){
+  if(busy)return;setError('');setNotice('');
+  if(!email.trim().includes('@')){setError('Informe seu e-mail para recuperar a senha.');return}
+  setBusy(true);auth.languageCode='pt-BR';
+  try{await sendPasswordResetEmail(auth,email.trim(),{url:location.origin+'/admin/login'});setNotice('Se houver uma conta com esse e-mail, você receberá um link para redefinir a senha.')}
+  catch(e){if(e.code==='auth/user-not-found')setNotice('Se houver uma conta com esse e-mail, você receberá um link para redefinir a senha.');else setError(e.code==='auth/too-many-requests'?'Muitas tentativas. Tente novamente mais tarde.':'Não foi possível solicitar a recuperação. Tente novamente.')}
+  finally{setBusy(false)}
+ }
+ return <main className="min-h-screen bg-slate-50 p-4 flex items-center justify-center"><section className="w-full max-w-lg rounded-3xl bg-white border p-8 space-y-5 shadow">
+ <p className="text-xs font-bold text-amber-700">VELO · HOMOLOGAÇÃO INTERNA</p><h1 className="text-2xl font-black">Entrar no painel</h1>
+ {!ready?<p>Verificando sessão...</p>:<form className="space-y-4" onSubmit={submit}>
+ <label className="block font-bold text-sm">E-mail<input className="block w-full rounded-xl border p-3 mt-1" type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+ <label className="block font-bold text-sm">Senha<input className="block w-full rounded-xl border p-3 mt-1" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+ <button disabled={busy} className="w-full rounded-xl bg-blue-600 text-white font-bold p-4 disabled:opacity-50">{busy?'Processando...':'Entrar'}</button>
+ <button type="button" disabled={busy} className="block w-full text-blue-700 font-bold" onClick={reset}>Esqueci minha senha</button>
+ </form>}
+ {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-700 text-sm">{error}</p>}{notice&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-blue-700 text-sm">{notice}</p>}
+ <a className="block text-blue-700 underline" href="/cadastro">Criar nova loja</a><p className="text-xs text-slate-500">Use apenas a conta de homologação. Não utilize dados de produção.</p>
+ </section></main>
+}
 function Panel(){
  const [state,setState]=useState({loading:true});
- useEffect(()=>onAuthStateChanged(auth,async user=>{
-  if(!user){setState({loading:false});return}
-  if(!user.emailVerified){setState({loading:false,user,error:'Confirme o e-mail primeiro.'});return}
+ useEffect(()=>{let version=0;let mounted=true;const unsub=onAuthStateChanged(auth,async user=>{
+  const turn=++version;const current=()=>mounted&&turn===version&&auth.currentUser?.uid===user?.uid;
+  if(!user){setState({loading:true});location.replace('/admin/login');return}
+  setState({loading:true});
+  try{await reload(user);if(!current())return;await user.getIdToken(true);if(!current())return;}catch{if(current())setState({loading:false,user,error:'Não foi possível validar a sessão.'});return}
+  if(!user.emailVerified){location.replace('/cadastro');return}
   try{
     const p=await getDocFromServer(doc(db,'users',user.uid));
     const id=p.data()?.storeId;
-    if(!id){setState({loading:false,user,error:'Cadastro ainda não concluído.'});return}
+    if(!current())return;
+    if(!id){location.replace('/cadastro');return}
     const member=await getDocFromServer(doc(db,'velo_access',user.uid,'stores',id));
     const store=await getDocFromServer(doc(db,'stores',id));
     if(!member.exists()||!member.data().active||!store.exists())throw new Error();
-    setState({loading:false,user,id,store:store.data(),member:member.data()});
-  }catch{setState({loading:false,user,error:'Acesso à loja não autorizado.'})}
- }),[]);
+    if(current())setState({loading:false,user,id,store:store.data(),member:member.data()});
+  }catch{if(current())setState({loading:false,user,error:'Acesso à loja não autorizado.'})}
+ });return()=>{mounted=false;unsub()};},[]);
  return <main className="min-h-screen bg-slate-50 p-6"><section className="mx-auto max-w-lg space-y-4 rounded-3xl bg-white border p-8 shadow">
  <p className="text-xs font-bold text-amber-700">VELO · HOMOLOGAÇÃO INTERNA</p><h1 className="text-2xl font-black">Painel de validação do lojista</h1>
  {state.loading?<p>Carregando...</p>:state.store?<><h2 className="text-xl font-bold">{state.store.name}</h2><p>Perfil: {state.member.role}</p><p>Loja: {state.store.isOpen?'Aberta':'Fechada'}</p><p>Plano: {state.store.plan}</p><p>Faturamento: {state.store.billingStatus}</p><a className="text-blue-700 underline" href={'/loja/'+state.id}>Ver projeção pública de teste</a></>:<p>{state.error||'Entre para continuar.'}</p>}
  {state.store&&<IsolationCheck key={state.user.uid} storeId={state.id} user={state.user}/>}
  <p className="text-xs text-slate-500">Somente leitura. Este painel não processa pedidos, cobranças ou mensagens.</p>
- <a className="block text-blue-700 underline" href="/cadastro">Voltar ao cadastro</a>{state.user&&<button className="rounded bg-slate-100 p-2" onClick={()=>signOut(auth)}>Sair</button>}
+ {state.user&&<button className="rounded bg-slate-100 p-2" onClick={async()=>{try{await signOut(auth);location.replace('/admin/login')}catch{setState({loading:false,user:auth.currentUser,error:'Não foi possível sair. Tente novamente.'})}}}>Sair / trocar de conta</button>}
  </section></main>
 }
 function PublicStore({slug}){
@@ -59,4 +92,4 @@ function PublicStore({slug}){
  return <main className="min-h-screen bg-slate-50 p-6"><section className="mx-auto max-w-lg rounded-3xl bg-white border p-8"><p className="text-xs font-bold text-amber-700">VITRINE DE TESTE</p><h1 className="text-2xl font-black">{state.loading?'Carregando...':state.data?.name||'Loja não encontrada'}</h1>{state.data&&<p>Loja {state.data.isOpen?'aberta':'fechada'} · Sem pedidos nesta homologação.</p>}<a className="text-blue-700 underline" href="/cadastro">Voltar</a></section></main>
 }
 const p=location.pathname;const match=p.match(/^\/loja\/([a-z0-9-]{3,48})$/);
-createRoot(document.getElementById('root')).render(p==='/admin'?<Panel/>:match?<PublicStore slug={match[1]}/>:<CadastroLoja/>);
+createRoot(document.getElementById('root')).render(p==='/admin/login'||p==='/login'?<Login/>:p==='/admin'?<Panel/>:match?<PublicStore slug={match[1]}/>:<CadastroLoja/>);
