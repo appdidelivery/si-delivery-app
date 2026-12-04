@@ -18,7 +18,7 @@ import useSmartRetention from '../hooks/useSmartRetention';
 import "react-responsive-carousel/lib/styles/carousel.min.css";
 import { getStoreIdFromHostname } from '../utils/domainHelper';
 import { ADDITIONAL_CATEGORY_ICONS, getSuggestedCategoryIconId } from '../lib/categoryIconCatalog';
-import { orderStoreCategories } from '../lib/storefrontCategoryOrder.js';
+import { orderStoreCategories, groupListProducts, hasCatalogStock } from '../lib/storefrontCategoryOrder.js';
 import StorefrontFeatured from '../components/StorefrontFeatured.jsx';
 
 // =========================================================================
@@ -4022,7 +4022,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             <div className="grid grid-cols-2 gap-4">
                 <AnimatePresence>
                     {products.map((p, index) => { 
-                        let hasStock = (p.stock && parseInt(p.stock) > 0) || !p.stock;
+                        let hasStock = hasCatalogStock(p);
                         if (hasStock && marketingSettings?.enableIngredientsControl && p.consumedIngredients?.length > 0) {
                             for (let ci of p.consumedIngredients) {
                                 const ingMem = ingredients.find(ing => ing.id === ci.ingredientId);
@@ -4126,20 +4126,9 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             </div>
         ) : ( 
             <div className="flex flex-col gap-8">
-                {displayCategories
-                    .filter(c => c.id !== 'all') 
+                {groupListProducts(products, displayCategories, activeCategory)
                     .map(cat => {
-                        const categoryProducts = products.filter(p => 
-                            (p.category === cat.name || (p.categories && p.categories.includes(cat.name))) && 
-                            p.name.toLowerCase().includes(searchTerm.toLowerCase()) &&
-                            ((p.stock && parseInt(p.stock) > 0) || !p.stock)
-                        );
-                        if (activeCategory !== 'all' && activeCategory !== cat.id) {
-                            return null;
-                        }
-                        if (categoryProducts.length === 0) {
-                            return null;
-                        }
+                        const categoryProducts = cat.products;
 
                         return (
                             <section key={cat.id} id={`category-${cat.id}`} className="flex flex-col gap-4">
@@ -4148,7 +4137,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
                                 </h2>
                                 <AnimatePresence>
                                     {categoryProducts.map(p => {
-                                        let hasStock = (p.stock && parseInt(p.stock) > 0) || !p.stock;
+                                        let hasStock = hasCatalogStock(p);
                                         if (hasStock && marketingSettings?.enableIngredientsControl && p.consumedIngredients?.length > 0) {
                                             for (let ci of p.consumedIngredients) {
                                                 const ingMem = ingredients.find(ing => ing.id === ci.ingredientId);
@@ -4214,6 +4203,9 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
                         );
                     })}
             </div>
+        )}
+        {!loading && products.length === 0 && (
+            <p role="status" className="text-center text-sm text-slate-500 py-8">Nenhum produto encontrado.</p>
         )}
         {/* SKELETON DE CARREGAMENTO INICIAL (Evita CLS) */}
         {loading && products.length === 0 && (
