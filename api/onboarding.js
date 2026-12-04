@@ -2,9 +2,9 @@ import admin from 'firebase-admin';
 import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { parseSignup, limits } from '../src/lib/storeSignupPolicy.js';
+import { signupConfig } from '../server/signupConfig.js';
 
 function fail(status,message){throw Object.assign(new Error(message),{status});}
-function enabled(){return process.env.VELO_SELF_SIGNUP_ENABLED==='true'&&process.env.VELO_DATA_ISOLATION_VERIFIED==='true'&&!!process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY&&!!process.env.VELO_SIGNUP_TURNSTILE_SECRET&&String(process.env.VELO_SIGNUP_RATE_SECRET||'').length>=32&&!!process.env.VELO_SIGNUP_ORIGIN;}
 function services(){
   if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert({projectId:process.env.FIREBASE_PROJECT_ID,clientEmail:process.env.FIREBASE_CLIENT_EMAIL,privateKey:process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g,'\n').replace(/"/g,'')})});
   return {db:admin.firestore(),auth:admin.auth()};
@@ -35,18 +35,18 @@ async function quota(db,ip,phone){
 export default async function handler(req,res){
   res.setHeader('Cache-Control','no-store, private');
   res.setHeader('X-Content-Type-Options','nosniff');
-  if(req.method==='GET')return res.status(200).json({enabled:!!enabled(),siteKey:enabled()?process.env.VELO_SIGNUP_TURNSTILE_SITE_KEY:null});
+  const cfg=signupConfig(process.env,req.headers.host);
+  if(req.method==='GET')return res.status(200).json({enabled:!!cfg,siteKey:cfg?.siteKey||null});
   if(req.method!=='POST')return res.status(405).end();
   try{
-    if(!enabled())fail(503,'Cadastro automático ainda não disponível. Fale com nossa equipe.');
-    const origin=new URL(process.env.VELO_SIGNUP_ORIGIN);
-    if(origin.protocol!=='https:'||req.headers.origin!==origin.origin||String(req.headers.host||'').toLowerCase()!==origin.host.toLowerCase())fail(403,'Origem não autorizada.');
+    if(!cfg)fail(503,'Cadastro automático ainda não disponível. Fale com nossa equipe.');
+    if(req.headers.origin!==cfg.origin)fail(403,'Origem não autorizada.');
     const body=req.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||JSON.stringify(body).length>8192)fail(400,'Dados inválidos.');
     if(body.action==='begin'){
       let input;try{input=parseSignup(body)}catch(error){fail(400,error.message)}
       const ip=requestIp(req);
-      await verifyCaptcha(body.captcha,ip,origin.hostname);
+      await verifyCaptcha(body.captcha,ip,cfg.hostname);
       const {db,auth}=services();
       await quota(db,ip,input.phone);
       const [byId,bySlug]=await Promise.all([db.collection('stores').doc(input.slug).get(),db.collection('stores').where('slug','==',input.slug).limit(1).get()]);
