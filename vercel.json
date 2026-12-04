@@ -92,6 +92,10 @@
     {
       "path": "/api/football-alert-late",
       "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/cron-prospect-discovery",
+      "schedule": "5 15 * * 1-5"
     }
   ],
   "rewrites": [
@@ -130,6 +134,10 @@
     {
       "source": "/api/change-team-password",
       "destination": "/api/index"
+    },
+    {
+      "source": "/api/cron-prospect-discovery",
+      "destination": "/api/cron-prospect-discovery"
     },
     {
       "source": "/api/(.*)",
@@ -221,6 +229,9 @@
           "initialDelaySeconds": 0
         }
       ]
+    },
+    "api/cron-prospect-discovery.js": {
+      "maxDuration": 60
     }
   },
   "git": {
