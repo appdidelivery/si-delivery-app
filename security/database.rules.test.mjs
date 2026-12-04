@@ -24,9 +24,10 @@ after(async () => { if (env) await env.cleanup(); });
 test('anonymous users cannot read or change root, tracking, or individual locations', async () => {
   const db = env.unauthenticatedContext().database();
   for (const path of ['', 'tracking', 'tracking/store-a', 'tracking/store-a/order-a']) {
-    await assertFails(get(ref(db, path)));
-    await assertFails(set(ref(db, path), { sample: true }));
-    await assertFails(remove(ref(db, path)));
+    const node = path === '' ? ref(db) : ref(db, path);
+    await assertFails(get(node));
+    await assertFails(set(node, { sample: true }));
+    await assertFails(remove(node));
   }
 });
 test('authentication or an administrative claim alone does not grant direct tracking access', async () => {
