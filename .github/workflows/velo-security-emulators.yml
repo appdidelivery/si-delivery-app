@@ -56,4 +56,4 @@ jobs:
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
           java -version
           unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN
-          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database,auth "node --test --test-concurrency=1 security/firestore.rules.test.mjs security/database.rules.test.mjs security/onboarding.emulator.test.mjs"
+          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database,auth "node --test --test-concurrency=1 security/firestore.rules.test.mjs security/database.rules.test.mjs security/onboarding.emulator.test.mjs security/order-pilot.emulator.test.mjs"
