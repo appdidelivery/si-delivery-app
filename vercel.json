@@ -132,6 +132,10 @@
       "destination": "/api/index"
     },
     {
+      "source": "/api/onboarding",
+      "destination": "/api/onboarding"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index"
     },
