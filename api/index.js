@@ -1,5 +1,6 @@
 import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
 import { assertCanonicalStoreAccess } from '../server/tenantAccess.js';
+import { findCanonicalEfiOrder, confirmCanonicalEfi } from '../server/efiCanonicalPayment.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
 import sitemapHandler from '../server/apiHandlers/sitemap.js';
 import llmsHandler from '../server/apiHandlers/llms.js';
@@ -6742,7 +6743,18 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
         if (req.method !== 'POST') return res.status(405).end();
         try {
             const { txid, orderId } = req.body;
-            if (!txid || !orderId) return res.status(400).json({ error: 'Dados insuficientes' });
+            if (typeof txid !== 'string' || !/^[a-zA-Z0-9-]{26,35}$/.test(txid) ||
+                typeof orderId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) return res.status(400).json({ error: 'Dados inválidos' });
+            const account = process.env.VELO_EFI_CANONICAL_ACCOUNT_ID;
+            const canonicalOrder = await findCanonicalEfiOrder(db, txid, account);
+            const requestedIntent = await db.doc('velo_payment_intents/'+orderId).get();
+            if ((canonicalOrder && canonicalOrder !== orderId) || (requestedIntent.exists && canonicalOrder !== orderId))
+                return res.status(403).json({ error: 'Cobrança não autorizada' });
+            if (!canonicalOrder) {
+                const legacyOrder = await db.doc('orders/'+orderId).get();
+                if (!legacyOrder.exists || String(legacyOrder.data().paymentIntentId || '') !== txid)
+                    return res.status(403).json({ error: 'Cobrança não autorizada' });
+            }
 
             const certPath = pathModule.resolve(process.cwd(), 'api', 'certs', 'certificado-producao.p12');
             const efiOptions = {
@@ -6755,13 +6767,20 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
 
             // Pergunta para a Efí o status oficial desse QR Code
             const statusPix = await gerencianet.pixDetailCharge({ txid });
+            if (canonicalOrder) {
+                const result = await confirmCanonicalEfi(db, {orderId,txid,account,charge:statusPix});
+                if (!result) return res.status(409).json({ error: 'Vínculo financeiro ausente' });
+                return res.status(200).json({paid:result.paid});
+            }
 
             if (statusPix.status === 'CONCLUIDA') {
                 // O cliente pagou! Vamos atualizar o Firebase
                 const orderRef = db.collection('orders').doc(orderId);
                 const orderDoc = await orderRef.get();
                 
-                if (orderDoc.exists && orderDoc.data().paymentStatus !== 'paid') {
+                if (!orderDoc.exists || String(orderDoc.data().paymentIntentId || '') !== txid)
+                    return res.status(403).json({ error: 'Cobrança não autorizada' });
+                if (orderDoc.data().paymentStatus !== 'paid') {
                     const storeId = orderDoc.data().storeId;
                     const valorPago = orderDoc.data().total;
 
@@ -6791,7 +6810,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
 
         } catch (error) {
             console.error('Erro no Polling VeloPay:', error);
-            return res.status(500).json({ error: 'Erro ao consultar Efí' });
+            return res.status([400,403,409,503].includes(error.status)?error.status:500).json({ error: 'Erro ao consultar Efí' });
         }
     }
    // ------------------------------------------------------------------------
@@ -6835,6 +6854,13 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                     }
 
                     if (statusOficial === 'CONCLUIDA') {
+                        const account = process.env.VELO_EFI_CANONICAL_ACCOUNT_ID;
+                        const canonicalOrder = await findCanonicalEfiOrder(db, txid, account);
+                        if (canonicalOrder) {
+                            const result = await confirmCanonicalEfi(db,{orderId:canonicalOrder,txid,account,charge:chargeDetails});
+                            if (!result?.paid) throw Error('Canonical Efí settlement unavailable');
+                            continue; // Never double-post through the legacy path.
+                        }
                         // 1. Procura se este TXID pertence a um pedido normal de Delivery do VeloPay
                         const ordersRef = db.collection('orders');
                         const q = await ordersRef.where('paymentIntentId', '==', txid).limit(1).get();
