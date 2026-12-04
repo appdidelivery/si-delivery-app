@@ -11,6 +11,7 @@ on:
       - 'server/tenantAccess.js'
       - 'server/deliveryAccess.js'
       - 'server/cashbackSettlement.js'
+      - 'server/paymentSettlement.js'
       - 'src/context/StoreContext.jsx'
       - 'tests/*signup*.mjs'
       - 'tests/tenant-access.test.mjs'
@@ -36,7 +37,7 @@ jobs:
           cp -R security "$RUNNER_TEMP/velo-rules/"
           mkdir -p "$RUNNER_TEMP/velo-rules/api" "$RUNNER_TEMP/velo-rules/server" "$RUNNER_TEMP/velo-rules/src/lib"
           cp api/onboarding.js "$RUNNER_TEMP/velo-rules/api/"
-          cp server/signupConfig.js server/tenantAccess.js server/deliveryAccess.js server/cashbackSettlement.js "$RUNNER_TEMP/velo-rules/server/"
+          cp server/signupConfig.js server/tenantAccess.js server/deliveryAccess.js server/cashbackSettlement.js server/paymentSettlement.js "$RUNNER_TEMP/velo-rules/server/"
           mkdir -p "$RUNNER_TEMP/velo-rules/tests"
           cp tests/store-signup.test.mjs tests/signup-config.test.mjs tests/tenant-access.test.mjs "$RUNNER_TEMP/velo-rules/tests/"
           cp vercel.json "$RUNNER_TEMP/velo-rules/"
@@ -58,4 +59,4 @@ jobs:
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
           java -version
           unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN
-          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database,auth "node --test --test-concurrency=1 security/firestore.rules.test.mjs security/database.rules.test.mjs security/onboarding.emulator.test.mjs security/order-pilot.emulator.test.mjs security/delivery-access.emulator.test.mjs security/cashback-settlement.emulator.test.mjs"
+          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database,auth "node --test --test-concurrency=1 security/firestore.rules.test.mjs security/database.rules.test.mjs security/onboarding.emulator.test.mjs security/order-pilot.emulator.test.mjs security/delivery-access.emulator.test.mjs security/cashback-settlement.emulator.test.mjs security/payment-settlement.emulator.test.mjs"
