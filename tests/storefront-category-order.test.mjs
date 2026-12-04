@@ -31,3 +31,10 @@ test('lista conserva ordem e produtos em categorias secundárias; não refiltra 
   assert.equal(hasCatalogStock({}),true);
   assert.deepEqual(groupListProducts([],cats),[]);
 });
+
+test('produto em várias categorias não entra também na seção Outros produtos',()=>{
+  const cats=[{id:'all',name:'Todos'},{id:'Xis',name:'Xis'},{id:'Combos',name:'Combos'}];
+  const items=[{id:'multi',category:'Xis',categories:['Combos']}];
+  assert.deepEqual(groupListProducts(items,cats).map(g=>g.id),['Xis','Combos']);
+  assert.deepEqual(groupListProducts(items,cats,'Combos').flatMap(g=>g.products.map(p=>p.id)),['multi']);
+});
