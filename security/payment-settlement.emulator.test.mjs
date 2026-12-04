@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
+import {doc,setDoc} from 'firebase/firestore';
+import {readFileSync} from 'node:fs';
+import {recordVerifiedPayment} from '../server/paymentSettlement.js';
+import {settleCashback} from '../server/cashbackSettlement.js';
+test('payment: binding, exact amount, duplicate webhook, cross-order reuse and cashback',async()=>{
+ assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
+ const projectId='demo-velo-security',app=initializeApp({projectId},'payment-settlement-test'),db=getFirestore(app);
+ const env=await initializeTestEnvironment({projectId,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.rules',import.meta.url),'utf8')}});
+ const payment={orderId:'payment-a',provider:'efi_pix',providerAccount:'fixture-account',paymentId:'fixture-charge',currency:'BRL',paidCents:1990,status:'settled'};
+ const storeId='payment-store',customerUid='payment-buyer';
+ const order=db.doc('orders/payment-a'),intent=db.doc('velo_payment_intents/payment-a');
+ const seed={storeId,customerUid,provider:payment.provider,providerAccount:payment.providerAccount,paymentId:payment.paymentId,currency:'BRL',expectedCents:1990,cashbackBasisPoints:200,status:'pending'};
+ const o={storeId,customerUid,totalCents:1990,status:'pending',paymentStatus:'pending'};
+ const run=(patch={})=>recordVerifiedPayment(db,{...payment,...patch});
+ const reject=(p,status)=>assert.rejects(p,e=>e.status===status);
+ try{
+  await order.set(o);
+  await reject(run(),409);
+  await intent.set({...seed,orderId:payment.orderId});
+  await reject(run({paymentId:'another-charge'}),409);
+  await reject(run({providerAccount:'another-account'}),409);
+  await reject(run({paidCents:1989}),409);
+  await reject(run({currency:'USD'}),400);
+  await reject(run({status:'pending'}),400);
+  assert.equal((await order.get()).data().paymentStatus,'pending');
+  const results=await Promise.all([run(),run()]);
+  assert.equal(results.filter(x=>x.replayed).length,1);
+  assert.equal((await order.get()).data().paymentStatus,'paid');
+  assert.equal((await db.doc('velo_verified_settlements/payment-a').get()).data().eligiblePaidCents,1990);
+  await db.doc('orders/payment-b').set({...o,storeId:'another-store'});
+  await db.doc('velo_payment_intents/payment-b').set({...seed,orderId:'payment-b',storeId:'another-store'});
+  await reject(run({orderId:'payment-b'}),409);
+  assert.equal((await db.doc('orders/payment-b').get()).data().paymentStatus,'pending');
+  const client=env.authenticatedContext(customerUid,{email_verified:true}).firestore();
+  await assertFails(setDoc(doc(client,'velo_payment_intents','payment-a'),{status:'settled'}));
+  await assertFails(setDoc(doc(client,'velo_payment_claims','fake'),{orderId:'payment-a'}));
+  await reject(settleCashback(db,{storeId,orderId:payment.orderId}),409);
+  await order.update({status:'completed'});
+  assert.equal((await settleCashback(db,{storeId,orderId:payment.orderId})).amountCents,39);
+  assert.equal((await run()).replayed,true);
+  assert.equal((await order.get()).data().status,'completed');
+ }finally{await env.cleanup();await deleteApp(app)}
+});
