@@ -14,7 +14,6 @@ import StoreLinkBio from './pages/StoreLinkBio'; // <-- NOVO: Rota de Captura Wi
 import Home from './pages/Home';
 import Admin from './pages/Admin';
 import BillingDueBanner from './components/BillingDueBanner';
-import WhatsAppMetaConnect from './pages/WhatsAppMetaConnect';
 import MarketingAutomationStatus from './pages/MarketingAutomationStatus';
 import Tracking from './pages/Tracking';
 import Login from './pages/Login';
@@ -246,14 +245,7 @@ function App() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/admin/whatsapp-meta"
-              element={
-                <ProtectedRoute user={currentUser}>
-                  <WhatsAppMetaConnect />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="/admin/whatsapp-meta" element={<Navigate to="/admin" replace />} />
             <Route
               path="/admin-saas"
               element={
