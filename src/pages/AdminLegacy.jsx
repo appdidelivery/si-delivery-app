@@ -4,7 +4,6 @@ import MultiStoreSwitcher from '../components/MultiStoreSwitcher';
 import ProductSalesReport from '../components/ProductSalesReport';
 import ProductCatalogImportExport from '../components/ProductCatalogImportExport';
 import InsightsProductSalesReport from '../components/InsightsProductSalesReport';
-import WhatsAppConnectionChoice from '../components/WhatsAppConnectionChoice';
 import GoogleConnectPanel from '../components/GoogleConnectPanel';
 import { db, auth } from '../../src/services/firebase';
 import {
@@ -13740,8 +13739,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         },
                         { 
                             id: 'whatsapp', 
-                            name: 'WhatsApp API', 
-                            desc: 'Credenciais avançadas (legado). Para novos lojistas, use Conectar oficialmente com a Meta acima.', 
+                            name: 'WhatsApp Oficial (Cloud API)', 
+                            desc: 'Conecte seu WhatsApp Business oficial com o ID do número de telefone e o token de acesso permanente da Meta.', 
                             icon: <FaWhatsapp className="text-green-500" size={40}/>, 
                             fields:[
                                 {key: 'phoneNumberId', label: 'ID do Número de Telefone'}, 
@@ -13773,11 +13772,6 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 </div>
                             </div>
 
-                            <WhatsAppConnectionChoice
-                                storeId={storeId}
-                                metaConnected={Boolean(settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken)}
-                                authenticatedFetch={authenticatedFetch}
-                            />
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                                 {integrationList.map((app) => {
                                     //att    Verifica se esta integração já tem dados salvos no Firebase
