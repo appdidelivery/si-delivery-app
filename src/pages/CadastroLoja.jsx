@@ -45,7 +45,7 @@ export default function CadastroLoja(){
   }
   async function finish(){
     if(!auth.currentUser||busy)return;setBusy(true);setError('');
-    try{await reload(auth.currentUser);const token=await auth.currentUser.getIdToken(true);const result=await call({action:'complete'},token);setDone(result)}
+    try{await reload(auth.currentUser);const token=await auth.currentUser.getIdToken(true);const result=await call({action:'complete'},token);setDone(result);setNotice('')}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function resend(){
@@ -65,7 +65,7 @@ export default function CadastroLoja(){
       {!resume&&<><label aria-hidden="true" className="absolute -left-[9999px]">Website<input tabIndex={-1} autoComplete="off" value={form.website} onChange={e=>field('website',e.target.value)}/></label><label className="flex items-start gap-2 text-xs text-slate-600"><input required type="checkbox" checked={form.acceptTerms} onChange={e=>field('acceptTerms',e.target.checked)}/><span>Li e aceito os <a className="underline" href="https://velodelivery.com.br/termos/" target="_blank" rel="noreferrer">termos de uso</a> e a <a className="underline" href="https://velodelivery.com.br/privacidade/" target="_blank" rel="noreferrer">política de privacidade</a>.</span></label><div ref={box}/></>}
       <button className={button} disabled={busy||(!resume&&!captcha)}>{busy?'Processando...':resume?'Entrar para continuar':'Criar minha conta'}</button><button type="button" className="w-full text-blue-600 text-sm font-bold" onClick={()=>{setResume(v=>!v);setError('')}}>{resume?'Criar nova conta':'Já iniciei o cadastro'}</button>
     </form>}
-    {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-700">{notice}</p>}
+    {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}{!done&&notice&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-700">{notice}</p>}
     {staging&&<p className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">Homologação interna. Não use dados de clientes nem faça pagamentos.</p>}
     <p className="flex items-center gap-2 text-xs text-slate-500"><ShieldCheck size={16}/> Cadastro protegido · Sem cobrança automática neste fluxo</p>
   </section></main>
