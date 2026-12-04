@@ -24,9 +24,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/velo-rules"
           cp -R security "$RUNNER_TEMP/velo-rules/"
+          mkdir -p "$RUNNER_TEMP/velo-rules/api" "$RUNNER_TEMP/velo-rules/server" "$RUNNER_TEMP/velo-rules/src/lib"
+          cp api/onboarding.js "$RUNNER_TEMP/velo-rules/api/"
+          cp server/signupConfig.js "$RUNNER_TEMP/velo-rules/server/"
+          cp src/lib/storeSignupPolicy.js "$RUNNER_TEMP/velo-rules/src/lib/"
           cd "$RUNNER_TEMP/velo-rules"
           printf '%s\n' '{"name":"velo-rules-test","private":true,"type":"module"}' > package.json
-          npm install --ignore-scripts --no-audit --no-fund --save-exact firebase@11.0.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.0
+          npm install --ignore-scripts --no-audit --no-fund --save-exact firebase@11.0.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.0 firebase-admin@13.6.1
       - name: Run tests against synthetic local emulators
         shell: bash
         run: |
@@ -35,4 +39,4 @@ jobs:
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
           java -version
           unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN
-          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database "node --test security/firestore.rules.test.mjs security/database.rules.test.mjs"
+          ./node_modules/.bin/firebase emulators:exec --project demo-velo-security --config security/firebase.emulators.json --only firestore,database,auth "node --test --test-concurrency=1 security/firestore.rules.test.mjs security/database.rules.test.mjs security/onboarding.emulator.test.mjs"
