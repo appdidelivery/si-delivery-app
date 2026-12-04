@@ -21,7 +21,8 @@ export async function deliveryOperation(db,user,input){
   if(action==='read'){
    if(!manager&&!driverActive&&!buyer)deny(403,'Acesso não autorizado.');
    const position=o.status==='delivery'?(await tx.get(locRef)).data():null;
-   const fresh=position&&position.storeId===storeId&&position.driverUid===o.deliveryDriverUid&&Date.now()-position.updatedAt.toMillis()<=120000;
+   const assignedActive=key(o.deliveryDriverUid)&&(await tx.get(driverRef(o.deliveryDriverUid))).data()?.active===true;
+   const fresh=assignedActive&&position&&position.storeId===storeId&&position.driverUid===o.deliveryDriverUid&&Date.now()-position.updatedAt.toMillis()<=120000;
    return {orderId,status:o.status,position:fresh?{lat:position.lat,lng:position.lng}:null};
   }
   if(action==='assign'){
