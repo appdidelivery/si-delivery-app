@@ -5,6 +5,14 @@ on:
       - security/velo-rtdb-homologacao-20261204
     paths:
       - 'security/**'
+      - 'api/onboarding.js'
+      - 'src/lib/storeSignupPolicy.js'
+      - 'server/signupConfig.js'
+      - 'server/tenantAccess.js'
+      - 'src/context/StoreContext.jsx'
+      - 'tests/*signup*.mjs'
+      - 'tests/tenant-access.test.mjs'
+      - 'vercel.json'
       - '.github/workflows/velo-security-emulators.yml'
   workflow_dispatch:
 permissions:
@@ -26,11 +34,20 @@ jobs:
           cp -R security "$RUNNER_TEMP/velo-rules/"
           mkdir -p "$RUNNER_TEMP/velo-rules/api" "$RUNNER_TEMP/velo-rules/server" "$RUNNER_TEMP/velo-rules/src/lib"
           cp api/onboarding.js "$RUNNER_TEMP/velo-rules/api/"
-          cp server/signupConfig.js "$RUNNER_TEMP/velo-rules/server/"
+          cp server/signupConfig.js server/tenantAccess.js "$RUNNER_TEMP/velo-rules/server/"
+          mkdir -p "$RUNNER_TEMP/velo-rules/tests"
+          cp tests/store-signup.test.mjs tests/signup-config.test.mjs tests/tenant-access.test.mjs "$RUNNER_TEMP/velo-rules/tests/"
+          cp vercel.json "$RUNNER_TEMP/velo-rules/"
           cp src/lib/storeSignupPolicy.js "$RUNNER_TEMP/velo-rules/src/lib/"
           cd "$RUNNER_TEMP/velo-rules"
           printf '%s\n' '{"name":"velo-rules-test","private":true,"type":"module"}' > package.json
           npm install --ignore-scripts --no-audit --no-fund --save-exact firebase@11.0.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.0 firebase-admin@13.6.1
+      - name: Run unit tests without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/velo-rules"
+          node --test tests/store-signup.test.mjs tests/signup-config.test.mjs tests/tenant-access.test.mjs
       - name: Run tests against synthetic local emulators
         shell: bash
         run: |
