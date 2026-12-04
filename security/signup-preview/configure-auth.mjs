@@ -12,11 +12,13 @@ const url='https://identitytoolkit.googleapis.com/admin/v2/projects/'+target+'/c
 const headers={Authorization:'Bearer '+access_token,'Content-Type':'application/json'};
 async function read(){const r=await fetch(url,{headers,signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('AUTH_CONFIG_READ_'+r.status);return r.json()}
 const cfg=await read();
-if(cfg.name!=='projects/'+target+'/config'||!Array.isArray(cfg.authorizedDomains))throw Error('AUTH_CONFIG_UNEXPECTED');
-if(!cfg.authorizedDomains.includes(host)){
- const r=await fetch(url+'?updateMask=authorizedDomains',{method:'PATCH',headers,body:JSON.stringify({name:cfg.name,authorizedDomains:[...cfg.authorizedDomains,host]}),signal:AbortSignal.timeout(10000)});
+if(cfg.name&&!['projects/'+target+'/config','projects/445353925218/config'].includes(cfg.name))throw Error('AUTH_CONFIG_UNEXPECTED');
+if(cfg.authorizedDomains!==undefined&&!Array.isArray(cfg.authorizedDomains))throw Error('AUTH_CONFIG_DOMAINS_UNEXPECTED');
+const domains=cfg.authorizedDomains||[];
+if(!domains.includes(host)){
+ const r=await fetch(url+'?updateMask=authorizedDomains',{method:'PATCH',headers,body:JSON.stringify({name:'projects/'+target+'/config',authorizedDomains:[...domains,host]}),signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw Error('AUTH_CONFIG_UPDATE_'+r.status);
 }
 const current=await read();
-if(!current.authorizedDomains.includes(host))throw Error('AUTH_DOMAIN_READBACK_FAILED');
+if(!current.authorizedDomains?.includes(host))throw Error('AUTH_DOMAIN_READBACK_FAILED');
 console.log('VELO_AUTH: staging domain authorized and verified');
