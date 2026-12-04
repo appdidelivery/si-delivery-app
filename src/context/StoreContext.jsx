@@ -22,14 +22,15 @@ export const StoreProvider = ({ children }) => {
       
       // 1. NOVA EXTRAÇÃO DE SLUG (Híbrida via domainHelper)
       const hostname = window.location.hostname;
-      let currentSlug = hostname === 'app.velodelivery.com.br' ? null : getStoreIdFromHostname();
+      const isolatedStaging = import.meta.env.VITE_VELO_STAGING_FIREBASE === 'true';
+      let currentSlug = isolatedStaging || hostname === 'app.velodelivery.com.br' ? null : getStoreIdFromHostname();
 
       // 2. AMBIENTE DE DESENVOLVIMENTO
-      if (hostname.includes('github.dev') || hostname === 'localhost') {
+      if (!isolatedStaging && (hostname.includes('github.dev') || hostname === 'localhost')) {
           currentSlug = import.meta.env.VITE_LOJA_LOCAL || currentSlug || 'csi';
       }
 
-      const loadStore = (slugToLoad) => {
+      const loadStore = (slugToLoad, direct = false) => {
         if (!slugToLoad || slugToLoad === "unknown-store") {
             setStore(null);
             setLoading(false);
@@ -39,7 +40,7 @@ export const StoreProvider = ({ children }) => {
         unsubscribeStore(); 
         
         // Lojas legadas de teste podem ter apenas o ID do documento, sem slug.
-        if (hostname.endsWith('.vercel.app') && import.meta.env.VITE_PREVIEW_STORE_ID) {
+        if (direct || isolatedStaging || (hostname.endsWith('.vercel.app') && import.meta.env.VITE_PREVIEW_STORE_ID)) {
           unsubscribeStore = onSnapshot(doc(db, 'stores', slugToLoad), (snapshot) => {
             setStore(snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null);
             setLoading(false);
@@ -87,7 +88,7 @@ export const StoreProvider = ({ children }) => {
           
           unsubscribeUser = onSnapshot(userRef, (docSnap) => {
               if (docSnap.exists() && docSnap.data().storeId) {
-                  loadStore(docSnap.data().storeId);
+                  loadStore(docSnap.data().storeId, docSnap.data().signupSource === 'self_service');
               } else {
                   setStore(null);
                   setLoading(false);
