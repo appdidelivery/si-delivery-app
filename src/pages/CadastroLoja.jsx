@@ -31,7 +31,7 @@ export default function CadastroLoja(){
     return()=>{active=false;clearTimeout(timer);if(widget.current!==null)window.turnstile?.remove(widget.current);widget.current=null;setCaptcha('')};
   },[cfg,user,resume,authReady]);
   const field=(name,value)=>setForm(prev=>({...prev,[name]:value,...(name==='name'&&!slugEdited.current?{slug:normalizeSlug(value)}:{})}));
-  const send=async u=>{await sendEmailVerification(u,{url:location.origin+'/cadastro'});setLastEmail(Date.now());setNotice('Enviamos um link de confirmação. Abra seu e-mail, confirme e volte aqui.');};
+  const send=async u=>{auth.languageCode='pt-BR';await sendEmailVerification(u,{url:location.origin+'/cadastro'});setLastEmail(Date.now());setNotice('Enviamos um link de confirmação. Abra seu e-mail, confirme e volte aqui.');};
   async function submit(e){
     e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');
     try{
