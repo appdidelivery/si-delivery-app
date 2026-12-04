@@ -21,3 +21,11 @@ Os testes RTDB verificam o candidato de negação por padrão, não a operação
      
 ## Estado desta alteração
 Apenas testes de segurança adicionais e roteiro; não muda runtime, regras publicadas, flags, DNS nem ambiente de produção. Execução no emulador ainda pendente.
+
+## Configuração do staging para cadastro
+Criar projeto Firebase dedicado e app Web, com Authentication por e-mail/senha, Firestore e Realtime Database. Não clonar documentos reais. Na Vercel, limitar as variáveis à branch/ambiente de homologação, nunca alterar os valores de produção. Verificar todos os serviços e crons antes de executar qualquer teste.
+- Backend: FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY correspondentes ao projeto isolado; VELO_SIGNUP_STAGING_PROJECT_ID igual ao projeto.
+- Frontend: VITE_VELO_STAGING_FIREBASE=true; VITE_VELO_STAGING_FIREBASE_PROJECT_ID, VITE_VELO_STAGING_FIREBASE_API_KEY, VITE_VELO_STAGING_FIREBASE_AUTH_DOMAIN, VITE_VELO_STAGING_FIREBASE_STORAGE_BUCKET, VITE_VELO_STAGING_FIREBASE_MESSAGING_SENDER_ID, VITE_VELO_STAGING_FIREBASE_APP_ID, VITE_VELO_STAGING_FIREBASE_DATABASE_URL.
+- Cadastro: VELO_SIGNUP_ORIGIN deve corresponder ao hostname de staging, widget Turnstile exclusivo, VELO_SIGNUP_RATE_SECRET aleatório e exclusivo; flags VELO_SELF_SIGNUP_ENABLED e VELO_DATA_ISOLATION_VERIFIED permanecem falsas até a verificação real do isolamento.
+- Usar somente credenciais no console seguro, sem colar segredos em chat ou código. Impedir integrações externas de disparar mensagens, pagamentos ou eventos de produção.
+- A nova rota dedicada e o guard de ambiente foram implementados, mas o build e os testes de ponta a ponta continuam pendentes. Não usar o preview existente para cadastrar contas, pois as configurações antigas ainda apontam para o banco live.
