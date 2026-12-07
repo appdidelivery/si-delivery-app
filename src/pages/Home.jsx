@@ -10,6 +10,8 @@ import { Store, ShoppingCart, Search, Flame, X, Utensils, Beer, Wine, Refrigerat
 import { motion, AnimatePresence, useInView } from 'framer-motion';
 import useProducts from '../hooks/useProducts';
 import SEO from '../components/SEO';
+import StoreInstallButton from '../components/StoreInstallButton';
+import { applyStoreBranding, VELO_DEFAULT_ICON } from '../utils/storeBranding';
 import { effectivePromoPrice, promotionStatus } from '../lib/promotions';
 import { isWeightedProduct, getWeightStepGrams, getMinWeightGrams, gramsFromInput, validateWeight, quantityKgFromGrams, formatWeight, formatCartQuantity } from '../lib/weightProducts';
 import VeloProductVideo from '../components/VeloProductVideo';
@@ -764,9 +766,10 @@ export default function Home() {
   const [couponError, setCouponError] = useState('');
   const[discountAmount, setDiscountAmount] = useState(0);
 
+  const [brandingStoreId, setBrandingStoreId] = useState(null);
   const [storeSettings, setStoreSettings] = useState({
     isOpen: true, openTime: '08:00', closeTime: '23:00',
-    message: 'Aberto agora!', storeLogoUrl: '/logo-loja.png', storeBannerUrl: '/fachada.jpg',
+    message: 'Aberto agora!', storeLogoUrl: VELO_DEFAULT_ICON, storeBannerUrl: '/fachada.jpg',
     slogan: 'Os melhores produtos entregues na sua casa.',
     name: 'Minha Loja'
   });
@@ -1477,49 +1480,6 @@ export default function Home() {
   const [deliveryAreaMessage, setDeliveryAreaMessage] = useState('');
   const [activeOrderId, setActiveOrderId] = useState(null);
 
-  const[deferredPrompt, setDeferredPrompt] = useState(null);
-  const [showInstallPrompt, setShowInstallPrompt] = useState(false);
-  const [showiOSInstallMessage, setShowiOSInstallMessage] = useState(false);
-
-  useEffect(() => {
-      const handler = (e) => {
-          e.preventDefault();
-          setDeferredPrompt(e);
-          if (!window.matchMedia('(display-mode: standalone)').matches) {
-              setShowInstallPrompt(true);
-          }
-      };
-      window.addEventListener('beforeinstallprompt', handler);
-      return () => window.removeEventListener('beforeinstallprompt', handler);
-  },[]);
-
-  useEffect(() => {
-      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-      const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-      const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
-
-      if (isIos && isSafari && !isStandalone) {
-          const hasDismissediOSPrompt = localStorage.getItem('dismissediOSInstallPrompt');
-          if (!hasDismissediOSPrompt) {
-              setShowiOSInstallMessage(true);
-          }
-      }
-  },[]);
-
-  const handleInstallClick = async () => {
-      if (deferredPrompt) {
-          deferredPrompt.prompt();
-          await deferredPrompt.userChoice;
-          setDeferredPrompt(null);
-          setShowInstallPrompt(false);
-      }
-  };
-
-  const handleDismissiOSInstallMessage = () => {
-      setShowiOSInstallMessage(false);
-      localStorage.setItem('dismissediOSInstallPrompt', 'true');
-  };
-
   useEffect(() => {
       const pixelId = marketingSettings?.integrations?.meta?.pixelId;
       if (initMetaPixel(pixelId)) trackMetaEvent(pixelId, 'PageView');
@@ -1725,6 +1685,7 @@ export default function Home() {
       if (d.exists()) {
         const data = d.data();
         setStoreSettings(data);
+        setBrandingStoreId(storeId);
         
         // 🚨 TRAVA FINANCEIRA MESTRA (SAAS)
         if (data.billingStatus === 'bloqueado') {
@@ -1808,7 +1769,8 @@ export default function Home() {
         setStoreMessage(finalStatus ? msgAberta : msgFechada);
         
       } else {
-        setStoreSettings({ name: 'Loja Não Encontrada', storeLogoUrl: 'https://cdn-icons-png.flaticon.com/512/606/606197.png' });
+        setBrandingStoreId(null);
+        setStoreSettings({ name: 'Loja Não Encontrada', storeLogoUrl: VELO_DEFAULT_ICON });
         setIsStoreOpenNow(false);
         setStoreMessage('Loja Inativa ou Inexistente');
       }
@@ -1830,30 +1792,10 @@ export default function Home() {
   },[storeId]);
 
   useEffect(() => {
-    if (storeSettings && storeSettings.storeLogoUrl && storeSettings.storeLogoUrl.startsWith('http')) {
-      const logoUrl = storeSettings.storeLogoUrl;
-      const storeNameForPWA = storeSettings.name || "Velo Delivery"; 
-      const favicon = document.getElementById('dynamic-favicon');
-      const appleIcon = document.getElementById('dynamic-apple-icon');
-      if (favicon) favicon.href = logoUrl;
-      if (appleIcon) appleIcon.href = logoUrl;
-      const manifestTag = document.getElementById('manifest-tag');
-      if (manifestTag) {
-        const dynamicManifest = {
-          "short_name": storeNameForPWA, "name": storeNameForPWA, "start_url": "/",
-          "display": "standalone", "theme_color": "#1d4ed8", "background_color": "#ffffff",
-          "orientation": "portrait", "scope": "/",             
-          "icons":[
-            { "src": logoUrl, "sizes": "192x192", "type": "image/png", "purpose": "any" },
-            { "src": logoUrl, "sizes": "512x512", "type": "image/png", "purpose": "any" }
-          ]
-        };
-        const blob = new Blob([JSON.stringify(dynamicManifest)], { type: 'application/json' });
-        const manifestURL = URL.createObjectURL(blob);
-        manifestTag.setAttribute('href', manifestURL);
-      }
-    }
-  },[storeSettings.storeLogoUrl, storeSettings.name]); 
+    const profile = brandingStoreId === storeId ? storeSettings : null;
+    applyStoreBranding(profile, storeId);
+    return () => applyStoreBranding(null, null);
+  }, [storeId, brandingStoreId, storeSettings.storeLogoUrl, storeSettings.logoUrl, storeSettings.name]);
 
   // --- INÍCIO: INJEÇÃO DINÂMICA DE FONTE (GOOGLE FONTS) ---
   useEffect(() => {
@@ -3586,6 +3528,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             <Share2 size={16} />
         </button>
    </header>
+   {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} />}
 
    {!isCatalogReady ? (
        <div className="w-full min-h-[80vh] flex flex-col px-6 mt-6 gap-6 animate-pulse z-20 relative">
@@ -4517,6 +4460,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             <motion.div initial={{y:"100%"}} animate={{y:0}} exit={{y:"100%"}} className="bg-white w-full max-w-md rounded-t-[2.5rem] sm:rounded-[2.5rem] p-6 pb-12 relative max-h-[90vh] overflow-y-auto custom-scrollbar shadow-2xl flex flex-col">
               <button onClick={() => setShowCheckout(false)} className="absolute top-6 right-6 text-slate-300 hover:text-red-500 transition-colors z-20"><X size={28}/></button>
               <h2 className="text-3xl font-black text-slate-900 mb-2 tracking-tighter italic pr-8">SEU PEDIDO</h2>
+              {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} compact />}
               {!isWaiterMode && storeSettings.freeShippingThreshold > 0 && (
                   <div className="mb-6 bg-slate-50 p-4 rounded-3xl border border-slate-100">
                       {(() => {
