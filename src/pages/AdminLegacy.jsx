@@ -5,6 +5,7 @@ import ProductSalesReport from '../components/ProductSalesReport';
 import ProductCatalogImportExport from '../components/ProductCatalogImportExport';
 import InsightsProductSalesReport from '../components/InsightsProductSalesReport';
 import WhatsAppConnectionChoice from '../components/WhatsAppConnectionChoice';
+import { applyStoreBranding } from '../utils/storeBranding';
 import { db, auth } from '../../src/services/firebase';
 import {
     collection, onSnapshot, doc, updateDoc, deleteDoc,
@@ -621,7 +622,8 @@ export default function Admin() {
     // ----------------------------------------------
 
     // Loja (Settings) - MOVIDO PARA O TOPO PARA EVITAR TELA BRANCA
-    const [storeStatus, setStoreStatus] = useState({
+    const [brandingStoreId, setBrandingStoreId] = useState(null);
+    const [storeStatus, setStoreStatus] = useState({
         isOpen: true, 
         name: 'Carregando...',
         message: '', 
@@ -2280,6 +2282,10 @@ const [vipMissions, setVipMissions] = useState([]);
             document.title = "Painel Lojista - Velo Delivery";
         }
     }, [storeStatus?.name, store?.name]);
+    useEffect(() => {
+        applyStoreBranding(brandingStoreId === storeId ? storeStatus : null, storeId);
+        return () => applyStoreBranding(null, null);
+    }, [storeId, brandingStoreId, storeStatus?.name, storeStatus?.storeLogoUrl, storeStatus?.logoUrl]);
     // --------------------------------------------------------------
 
     const[logoFile, setLogoFile] = useState(null);
@@ -2632,6 +2638,7 @@ const [vipMissions, setVipMissions] = useState([]);
         const unsubSt = onSnapshot(stRef, (d) => {
             if (d.exists()) {
                 const data = d.data();
+                setBrandingStoreId(storeId);
                 setStoreStatus({
                     ...data,
                     schedule: data.schedule || {}, // Garante que schedule existe
@@ -2641,6 +2648,7 @@ const [vipMissions, setVipMissions] = useState([]);
                     cnpj: data.cnpj || '',
                 });
             } else {
+                setBrandingStoreId(null);
                 setStoreStatus(prev => ({...prev, name: storeId}));
             }
         });
