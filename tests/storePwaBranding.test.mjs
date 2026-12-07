@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { storeLogoUrl, VELO_DEFAULT_ICON } from '../src/utils/storeBranding.js';
+const luisaOrigin = 'https://acailuisa.velodelivery.com.br';
+const csiOrigin = 'https://www.convenienciasantaisabel.com.br';
+test('identidade visual usa logo cadastrado por loja e fallback Velo neutro', () => {
+  const logo = 'https://res.cloudinary.com/example/image/upload/luisa.png';
+  assert.equal(storeLogoUrl({storeLogoUrl:logo},'acailuisa',luisaOrigin),logo);
+  assert.equal(storeLogoUrl({logoUrl:'/luisa.png'},'acailuisa',luisaOrigin),luisaOrigin+'/luisa.png');
+  assert.equal(storeLogoUrl(null,'acailuisa',luisaOrigin),VELO_DEFAULT_ICON);
+  assert.equal(storeLogoUrl({storeLogoUrl:'/logo-loja.png'},'acailuisa',luisaOrigin),VELO_DEFAULT_ICON);
+  assert.equal(storeLogoUrl({storeLogoUrl:'/logo-loja.png'},'csi',csiOrigin),csiOrigin+'/logo-loja.png');
+  assert.equal(storeLogoUrl({storeLogoUrl:'javascript:alert(1)'},'acailuisa',luisaOrigin),VELO_DEFAULT_ICON);
+});
+test('vitrine e checkout oferecem instalação sem substituir o manifesto por blob', () => {
+  const home = readFileSync(new URL('../src/pages/Home.jsx',import.meta.url),'utf8');
+  const admin = readFileSync(new URL('../src/pages/AdminLegacy.jsx',import.meta.url),'utf8');
+  const vite = readFileSync(new URL('../vite.config.js',import.meta.url),'utf8');
+  const install = readFileSync(new URL('../src/components/StoreInstallButton.jsx',import.meta.url),'utf8');
+  const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.equal((home.match(/<StoreInstallButton storeName=/g)||[]).length,2);
+  assert.match(home,/brandingStoreId === storeId \? storeSettings : null/);
+  assert.match(admin,/applyStoreBranding\(brandingStoreId === storeId \? storeStatus : null, storeId\)/);
+  assert.match(vite,/manifest:\s*false/);
+  assert.match(html,/href="\/manifest.json"/);
+  assert.doesNotMatch(home,/URL\.createObjectURL\(blob\).*manifest/is);
+  assert.match(install,/beforeinstallprompt/);
+  assert.match(install,/appinstalled/);
+  assert.match(install,/Adicionar à Tela de Início/);
+});

@@ -1,3 +1,5 @@
+import { storeLogoUrl, VELO_DEFAULT_ICON } from '../../src/utils/storeBranding.js';
+
 const DOMAIN_MAP = {
     "convenienciasantaisabel.com.br": "csi",
     "csi.com.br": "csi",
@@ -16,9 +18,8 @@ const resolveStoreId = (host) => {
     return cleanHost.split('.')[0] || 'main-app';
 };
 
-const normalizeLogoUrl = (rawLogo, host, size) => {
-    if (!rawLogo) return 'https://app.velodelivery.com.br/logo-square.png';
-    const absolute = rawLogo.startsWith('http') ? rawLogo : `https://${host}/${rawLogo.replace(/^\//, '')}`;
+const normalizeLogoUrl = (rawLogo, host, size, storeId) => {
+    const absolute = new URL(storeLogoUrl({storeLogoUrl:rawLogo}, storeId, `https://${host}`), `https://${host}`).href;
     if (absolute.includes('res.cloudinary.com') && absolute.includes('/upload/')) {
         return absolute.replace('/upload/', `/upload/c_pad,w_${size},h_${size},b_white,f_png,q_auto/`);
     }
@@ -37,7 +38,7 @@ export default async function handler(req, res) {
     let name = isMarketHub ? 'Mercado MV | Escolha sua unidade' : 'Velo Delivery';
     let shortName = isMarketHub ? 'Mercado MV' : 'Velo';
     let themeColor = '#2563eb';
-    let logo192 = 'https://app.velodelivery.com.br/logo-square.png';
+    let logo192 = new URL(VELO_DEFAULT_ICON, `https://${host}`).href;
     let logo512 = logo192;
 
     try {
@@ -52,21 +53,23 @@ export default async function handler(req, res) {
             const fields = data.fields || {};
             name = fields.name?.stringValue || name;
             shortName = (fields.shortName?.stringValue || name).slice(0, 20);
-            themeColor = fields.primaryColor?.stringValue || themeColor;
+            themeColor = fields.customColor?.stringValue || fields.primaryColor?.stringValue || themeColor;
+            if (!/^#[0-9a-f]{6}$/i.test(themeColor)) themeColor = '#2563eb';
             const rawLogo = fields.storeLogoUrl?.stringValue || fields.logoUrl?.stringValue;
-            logo192 = normalizeLogoUrl(rawLogo, host, 192);
-            logo512 = normalizeLogoUrl(rawLogo, host, 512);
+            logo192 = normalizeLogoUrl(rawLogo, host, 192, storeId);
+            logo512 = normalizeLogoUrl(rawLogo, host, 512, storeId);
         }
     } catch (error) {
         // Fallback seguro: mantém o manifest válido mesmo se o Firebase estiver indisponível.
     }
 
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'private, max-age=60, must-revalidate');
     res.setHeader('Vary', 'Host');
     return res.status(200).json({
         name,
         short_name: shortName,
+        id: '/',
         start_url: '/',
         scope: '/',
         display: 'standalone',

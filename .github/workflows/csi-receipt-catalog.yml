@@ -7,6 +7,13 @@ on:
       - 'src/lib/chatProductShare.js'
       - 'src/lib/orderReceiptAudit.js'
       - 'tests/chatProductShare.test.mjs'
+      - 'tests/storePwaBranding.test.mjs'
+      - 'src/components/StoreInstallButton.jsx'
+      - 'src/utils/storeBranding.js'
+      - 'src/pages/Home.jsx'
+      - 'server/apiHandlers/manifest.js'
+      - 'vite.config.js'
+      - 'index.html'
       - 'tests/orderReceiptAudit.test.mjs'
       - '.github/workflows/csi-receipt-catalog.yml'
 permissions:
@@ -22,5 +29,7 @@ jobs:
         run: |
           node --check src/lib/chatProductShare.js
           node --check src/lib/orderReceiptAudit.js
+          node --check src/utils/storeBranding.js
+          node --check server/apiHandlers/manifest.js
       - name: Receipt and catalog regression tests
-        run: node --test tests/orderReceiptAudit.test.mjs tests/chatProductShare.test.mjs
+        run: node --test tests/orderReceiptAudit.test.mjs tests/chatProductShare.test.mjs tests/storePwaBranding.test.mjs

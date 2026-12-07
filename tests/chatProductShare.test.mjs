@@ -115,3 +115,20 @@ test('chat carrega produtos pelo storeId, sem exigir campo isActive existente', 
   assert.match(subscription, /setCatalogError/);
   assert.match(ui, /matchesChatProductSearch\(p, miniPdvSearch\)/);
 });
+
+
+test('chat e contador usam o mesmo tenant e não dependem de slug no contexto', () => {
+  const ui = readFileSync(new URL('../src/components/AdminChat.jsx', import.meta.url), 'utf8');
+  const admin = readFileSync(new URL('../src/pages/AdminLegacy.jsx', import.meta.url), 'utf8');
+  assert.match(admin, /<AdminChat\s+key=\{storeId\}\s+storeId=\{storeId\}/);
+  assert.match(admin, /collection\(db, "whatsapp_inbound"\),\s*where\("storeId", "==", storeId\)/);
+  assert.match(ui, /function AdminChat\(\{[^}]*storeId, storeProfile/);
+  assert.match(ui, /contextStore\?\.slug === storeId \? contextStore : null/);
+  assert.doesNotMatch(ui, /const storeId = store\?\.slug/);
+  assert.match(ui, /collection\(db, 'whatsapp_inbound'\),\s*where\('storeId', '==', storeId\)/);
+  assert.match(ui, /if \(!storeId\) \{\s*setChatLoading\(false\)/);
+  assert.match(ui, /setChatLoadError\(error\?\.code === 'permission-denied'/);
+  assert.match(ui, /\[storeId, chatRetry\]/);
+  assert.match(ui, /role="alert"/);
+  assert.match(ui, /Tentar novamente/);
+});
