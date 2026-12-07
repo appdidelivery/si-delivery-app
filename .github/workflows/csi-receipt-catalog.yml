@@ -7,6 +7,10 @@ on:
       - 'src/lib/chatProductShare.js'
       - 'src/lib/orderReceiptAudit.js'
       - 'tests/chatProductShare.test.mjs'
+      - 'tests/whatsappTemplateCatalog.test.mjs'
+      - 'src/components/WhatsAppTemplateCatalog.jsx'
+      - 'server/whatsappTemplateCatalog.js'
+      - 'api/index.js'
       - 'tests/storePwaBranding.test.mjs'
       - 'src/components/StoreInstallButton.jsx'
       - 'src/utils/storeBranding.js'
@@ -31,5 +35,7 @@ jobs:
           node --check src/lib/orderReceiptAudit.js
           node --check src/utils/storeBranding.js
           node --check server/apiHandlers/manifest.js
+          node --check server/whatsappTemplateCatalog.js
+          node --check api/index.js
       - name: Receipt and catalog regression tests
-        run: node --test tests/orderReceiptAudit.test.mjs tests/chatProductShare.test.mjs tests/storePwaBranding.test.mjs
+        run: node --test tests/orderReceiptAudit.test.mjs tests/chatProductShare.test.mjs tests/storePwaBranding.test.mjs tests/whatsappTemplateCatalog.test.mjs
