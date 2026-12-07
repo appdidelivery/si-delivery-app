@@ -1,5 +1,5 @@
 // Neutral defaults: never use a logo belonging to another tenant.
-export const VELO_DEFAULT_ICON = '/logo-padrao-velo.png';
+export const VELO_DEFAULT_ICON = '/Logo%20Vero%20Delivery.png';
 
 export function storeLogoUrl(profile, storeId, origin = 'https://app.velodelivery.com.br') {
   const raw = String(profile?.storeLogoUrl || profile?.logoUrl || '').trim();
