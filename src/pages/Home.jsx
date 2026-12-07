@@ -3528,7 +3528,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             <Share2 size={16} />
         </button>
    </header>
-   {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} />}
+   {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} storeProfile={storeSettings} storeId={storeId} />}
 
    {!isCatalogReady ? (
        <div className="w-full min-h-[80vh] flex flex-col px-6 mt-6 gap-6 animate-pulse z-20 relative">
@@ -4454,7 +4454,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
             <motion.div initial={{y:"100%"}} animate={{y:0}} exit={{y:"100%"}} className="bg-white w-full max-w-md rounded-t-[2.5rem] sm:rounded-[2.5rem] p-6 pb-12 relative max-h-[90vh] overflow-y-auto custom-scrollbar shadow-2xl flex flex-col">
               <button onClick={() => setShowCheckout(false)} className="absolute top-6 right-6 text-slate-300 hover:text-red-500 transition-colors z-20"><X size={28}/></button>
               <h2 className="text-3xl font-black text-slate-900 mb-2 tracking-tighter italic pr-8">SEU PEDIDO</h2>
-              {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} compact />}
+              {brandingStoreId === storeId && !isWaiterMode && !tableSession && <StoreInstallButton storeName={storeSettings.name} storeProfile={storeSettings} storeId={storeId} compact />}
               {!isWaiterMode && storeSettings.freeShippingThreshold > 0 && (
                   <div className="mb-6 bg-slate-50 p-4 rounded-3xl border border-slate-100">
                       {(() => {
