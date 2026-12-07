@@ -18,9 +18,12 @@ const safeEncode = (text) => {
     }
 };
 
-export default function AdminChat({ canManageSound = false }) {
-    const { store } = useStore();
-    const storeId = store?.slug; 
+export default function AdminChat({ canManageSound = false, storeId, storeProfile }) {
+    // O painel resolve o tenant e já utiliza este ID nos listeners e permissões.
+    // Nunca recorrer ao contexto de outro estabelecimento para consultas ou envios.
+    const { store: contextStore } = useStore();
+    const matchingContext = storeId && contextStore?.slug === storeId ? contextStore : null;
+    const store = { ...matchingContext, ...storeProfile };
     const storeSignals = [
         store?.storeNiche,
         store?.seoCategory,
@@ -31,6 +34,9 @@ export default function AdminChat({ canManageSound = false }) {
     const isBeverageStore = storeId === 'csi' || /bebida|adega|conveni|drink|liquor/.test(storeSignals);
 
     const [messages, setMessages] = useState([]);
+    const [chatLoading, setChatLoading] = useState(true);
+    const [chatLoadError, setChatLoadError] = useState('');
+    const [chatRetry, setChatRetry] = useState(0);
     const [products, setProducts] = useState([]);
     const [catalogError, setCatalogError] = useState('');
     const [showProductPicker, setShowProductPicker] = useState(false);
@@ -473,7 +479,14 @@ export default function AdminChat({ canManageSound = false }) {
     };
 
    useEffect(() => {
-        if (!storeId) return;
+        setMessages([]);
+        setChatLoadError('');
+        setChatLoading(true);
+        if (!storeId) {
+            setChatLoading(false);
+            setChatLoadError('Não foi possível identificar a loja. Reabra o painel.');
+            return;
+        }
         
         // OTIMIZAÇÃO EXTREMA: Traz conversas de apenas 3 dias. Deixa o chat levíssimo e em tempo real absoluto.
         const threeDaysAgo = new Date();
@@ -498,12 +511,17 @@ export default function AdminChat({ canManageSound = false }) {
             });
 
             setMessages(msgs);
+            setChatLoading(false);
+            setChatLoadError('');
         }, (error) => {
             console.error("🔥 Erro no onSnapshot do WhatsApp:", error);
+            setMessages([]);
+            setChatLoading(false);
+            setChatLoadError(error?.code === 'permission-denied' ? 'Acesso às conversas não autorizado.' : 'Não foi possível carregar as conversas.');
         });
 
         return () => unsubscribe();
-    }, [storeId]);
+    }, [storeId, chatRetry]);
 
     useEffect(() => {
         if (!storeId) {
@@ -2232,7 +2250,7 @@ export default function AdminChat({ canManageSound = false }) {
 
                 {/* Lista de Chats */}
                 <div className="flex-1 overflow-y-auto bg-white custom-scrollbar">
-                    {chatList.length === 0 && <p className="p-6 text-center text-sm text-gray-500">Nenhuma mensagem ainda.</p>}
+                    {chatLoading ? <p role="status" className="p-6 text-center text-sm text-gray-500">Carregando conversas...</p> : chatLoadError ? <div role="alert" className="p-4 text-center text-sm text-red-700"><p>{chatLoadError}</p><button type="button" onClick={() => setChatRetry(n => n + 1)} className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-slate-800 font-bold">Tentar novamente</button></div> : chatList.length === 0 && <p className="p-6 text-center text-sm text-gray-500">Nenhuma mensagem ainda.</p>}
                     {chatList.map((chat) => {
                         const lastMsg = chat.msgs[chat.msgs.length - 1];
                         const dateObj = lastMsg?.receivedAt?.toDate ? lastMsg.receivedAt.toDate() : new Date(lastMsg?.receivedAt?.seconds * 1000 || Date.now());
