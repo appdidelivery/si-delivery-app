@@ -5,6 +5,7 @@ import ProductSalesReport from '../components/ProductSalesReport';
 import ProductCatalogImportExport from '../components/ProductCatalogImportExport';
 import InsightsProductSalesReport from '../components/InsightsProductSalesReport';
 import WhatsAppConnectionChoice from '../components/WhatsAppConnectionChoice';
+import WhatsAppTemplateCatalog from '../components/WhatsAppTemplateCatalog';
 import { db, auth } from '../../src/services/firebase';
 import {
     collection, onSnapshot, doc, updateDoc, deleteDoc,
@@ -16053,7 +16054,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     // Validação Específica para WhatsApp Cloud API (Graph API)
                                     if (selectedIntegration.id === 'whatsapp' && integrationForm.phoneNumberId && integrationForm.apiToken) {
                                         // Bate no endpoint da Meta para validar credenciais antes de salvar
-                                        const verifyUrl = `https://graph.facebook.com/v19.0/${integrationForm.phoneNumberId}`;
+                                        const verifyUrl = `https://graph.facebook.com/v25.0/${integrationForm.phoneNumberId}`;
                                         const verifyRes = await fetch(verifyUrl, {
                                             method: 'GET',
                                             headers: { 'Authorization': `Bearer ${integrationForm.apiToken}` }
@@ -16067,12 +16068,14 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     }
 
                                     // Salva no Firebase Firestore blindando outras integrações ativas
-                                        const currentIntegrations = settings?.integrations || {};
+                                        const fieldsToSave = { ...integrationForm };
+                                        // A WABA só pode ser vinculada pela consulta autenticada que valida o número.
+                                        if (selectedIntegration.id === 'whatsapp') {
+                                            delete fieldsToSave.wabaId;
+                                            delete fieldsToSave.whatsappBusinessAccountId;
+                                        }
                                         await setDoc(doc(db, "settings", storeId), {
-                                            integrations: {
-                                                ...currentIntegrations,
-                                                [selectedIntegration.id]: integrationForm 
-                                            }
+                                            integrations: { [selectedIntegration.id]: fieldsToSave }
                                         }, { merge: true });
                                     
                                     setIsIntegrationModalOpen(false);
@@ -16106,7 +16109,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                 <b>Pegar o ID do Número:</b> Vá em <i>WhatsApp {'>'} Configuração da API</i> e copie o <b>ID do número de telefone</b>. Cole no primeiro campo abaixo.
             </li>
             <li>
-                <b>Gerar Token Permanente (Crítico):</b> Acesse o <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-bold">Gerenciador de Negócios (Usuários do Sistema)</a>, crie um <b>Usuário do Sistema</b>, adicione o App como ativo e gere um novo token marcando a permissão <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_messaging</code>. Copie esse token e cole no segundo campo abaixo.
+                <b>Gerar Token Permanente (Crítico):</b> Acesse o <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-bold">Gerenciador de Negócios (Usuários do Sistema)</a>, crie um <b>Usuário do Sistema</b>, adicione o App como ativo e gere um novo token marcando <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_messaging</code> e <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_management</code>. Copie o token, salve as credenciais e vincule a WABA no catálogo de modelos.
             </li>
         </ol>
     </div>
@@ -16274,7 +16277,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         <div key={field.key} className="space-y-1">
                                             <label className="text-xs font-bold text-slate-500 ml-2">{field.label}</label>
                                             <input 
-                                                type="text" 
+                                                type={field.key === 'apiToken' && selectedIntegration.id === 'whatsapp' ? 'password' : 'text'}
                                                 placeholder={`Cole aqui seu ${field.label}...`}
                                                 className="w-full p-5 bg-slate-50 rounded-2xl font-bold border-none outline-none focus:ring-2 focus:ring-blue-500 transition-all text-slate-700 placeholder-slate-300" 
                                                 value={integrationForm[field.key] || ''} 
@@ -16300,6 +16303,11 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         ) : (
                                             <>
                                                 
+                                                {settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken &&
+                                                    String(settings.integrations.whatsapp.phoneNumberId) === String(integrationForm.phoneNumberId) &&
+                                                    settings.integrations.whatsapp.apiToken === integrationForm.apiToken ? (
+                                                    <WhatsAppTemplateCatalog key={storeId} storeId={storeId} />
+                                                ) : <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Salve as credenciais antes de consultar os modelos da sua WABA.</p>}
                                                 {/* 1. GATILHOS E AUTOMAÇÕES */}
                                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mt-6">
                                                     🤖 Gatilhos e Automações
@@ -16324,32 +16332,16 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                         <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoOrderStatus || false} onChange={e => setIntegrationForm({...integrationForm, autoOrderStatus: e.target.checked})} />
                                                     </label>
 
-                                                    {/* Carrinho Abandonado */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><ShoppingCart size={12} className="text-red-500"/> Carrinho Abandonado</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Dispara resgate 1h após inatividade.</p>
+                                                    {storeId === 'csi' ? (
+                                                        <p className="text-xs text-slate-600">As jornadas oficiais de retenção da Santa Isabel são gerenciadas no painel de marketing da loja.</p>
+                                                    ) : <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">Carrinho abandonado, recompra, NPS e notificações VIP: a homologação por loja ainda está pendente. Não são habilitados por estes controles.</p>}
+                                                    {/* Permite desativar configurações legadas existentes sem reativá-las. */}
+                                                    {[['autoAbandonedCart','Carrinho abandonado legado'],['autoNps','Avaliação pós-entrega legada'],['autoLoyalty','Clube VIP legado']].filter(([key]) => integrationForm[key]).map(([key,label]) => (
+                                                        <div key={key} className="flex items-center justify-between gap-2 text-xs text-amber-800">
+                                                            <span>{label} — configuração anterior</span>
+                                                            <button type="button" className="font-bold underline" onClick={() => setIntegrationForm(prev => ({...prev,[key]:false}))}>Desativar</button>
                                                         </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoAbandonedCart || false} onChange={e => setIntegrationForm({...integrationForm, autoAbandonedCart: e.target.checked})} />
-                                                    </label>
-
-                                                    {/* NPS */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><FaStar className="text-yellow-400"/> Avaliação (Pós-Entrega)</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Pede nota ao cliente horas depois.</p>
-                                                        </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoNps || false} onChange={e => setIntegrationForm({...integrationForm, autoNps: e.target.checked})} />
-                                                    </label>
-
-                                                    {/* Clube VIP */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><Crown size={12} className="text-purple-500"/> Notificação Clube VIP</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Informa pontos ganhos após compra.</p>
-                                                        </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoLoyalty || false} onChange={e => setIntegrationForm({...integrationForm, autoLoyalty: e.target.checked})} />
-                                                    </label>
+                                                    ))}
 
                                                     {/* Mensagem de Ausência */}
                                                     <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
