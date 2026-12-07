@@ -6680,7 +6680,23 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         {/* VALIDAÇÃO: Só exibe o Chat se o ID e o Token da Meta estiverem salvos */}
                         {settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken ? (
                             <Suspense fallback={<LoadingTab />}>
-                                <AdminChat canManageSound={canManageChatSound} />
+                                <AdminChat
+                                    key={storeId}
+                                    storeId={storeId}
+                                    canManageSound={canManageChatSound}
+                                    storeProfile={{
+                                        name: storeStatus.name,
+                                        storeLogoUrl: storeStatus.storeLogoUrl,
+                                        slogan: storeStatus.slogan,
+                                        description: storeStatus.description,
+                                        storeNiche: storeStatus.storeNiche,
+                                        seoCategory: storeStatus.seoCategory,
+                                        address: storeStatus.address,
+                                        ownerEmail: storeStatus.ownerEmail,
+                                        customDomain: storeStatus.customDomain,
+                                        settings: { integrations: { whatsapp: { botOption2: settings?.integrations?.whatsapp?.botOption2 } } }
+                                    }}
+                                />
                             </Suspense>
                         ) : (
                             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-sm max-w-2xl mx-auto mt-12 animate-in zoom-in">
