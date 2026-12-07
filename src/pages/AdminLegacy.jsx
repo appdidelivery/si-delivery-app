@@ -1,6 +1,7 @@
 import { useStore } from '../../src/context/StoreContext';
 import React, { useState, useEffect } from 'react';
 import MultiStoreSwitcher from '../components/MultiStoreSwitcher';
+import { applyStoreBranding } from '../utils/storeBranding';
 import ProductSalesReport from '../components/ProductSalesReport';
 import ProductCatalogImportExport from '../components/ProductCatalogImportExport';
 import InsightsProductSalesReport from '../components/InsightsProductSalesReport';
@@ -621,7 +622,8 @@ export default function Admin() {
     // ----------------------------------------------
 
     // Loja (Settings) - MOVIDO PARA O TOPO PARA EVITAR TELA BRANCA
-    const [storeStatus, setStoreStatus] = useState({
+    const [brandingStoreId, setBrandingStoreId] = useState(null);
+    const [storeStatus, setStoreStatus] = useState({
         isOpen: true, 
         name: 'Carregando...',
         message: '', 
@@ -2306,6 +2308,10 @@ const [vipMissions, setVipMissions] = useState([]);
             document.title = "Painel Lojista - Velo Delivery";
         }
     }, [storeStatus?.name, store?.name]);
+    useEffect(() => {
+        applyStoreBranding(brandingStoreId === storeId ? storeStatus : null, storeId);
+        return () => applyStoreBranding(null, null);
+    }, [storeId, brandingStoreId, storeStatus?.name, storeStatus?.storeLogoUrl, storeStatus?.logoUrl]);
     // --------------------------------------------------------------
 
     const[logoFile, setLogoFile] = useState(null);
@@ -2658,6 +2664,7 @@ const [vipMissions, setVipMissions] = useState([]);
         const unsubSt = onSnapshot(stRef, (d) => {
             if (d.exists()) {
                 const data = d.data();
+                setBrandingStoreId(storeId);
                 setStoreStatus({
                     ...data,
                     schedule: data.schedule || {}, // Garante que schedule existe
@@ -2667,6 +2674,7 @@ const [vipMissions, setVipMissions] = useState([]);
                     cnpj: data.cnpj || '',
                 });
             } else {
+                setBrandingStoreId(null);
                 setStoreStatus(prev => ({...prev, name: storeId}));
             }
         });
@@ -6706,7 +6714,23 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         {/* VALIDAÇÃO: Só exibe o Chat se o ID e o Token da Meta estiverem salvos */}
                         {settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken ? (
                             <Suspense fallback={<LoadingTab />}>
-                                <AdminChat canManageSound={canManageChatSound} />
+                                <AdminChat
+                                    key={storeId}
+                                    storeId={storeId}
+                                    canManageSound={canManageChatSound}
+                                    storeProfile={brandingStoreId === storeId ? {
+                                        name: storeStatus.name,
+                                        storeLogoUrl: storeStatus.storeLogoUrl,
+                                        slogan: storeStatus.slogan,
+                                        description: storeStatus.description,
+                                        storeNiche: storeStatus.storeNiche,
+                                        seoCategory: storeStatus.seoCategory,
+                                        address: storeStatus.address,
+                                        ownerEmail: storeStatus.ownerEmail,
+                                        customDomain: storeStatus.customDomain,
+                                        settings: { integrations: { whatsapp: { botOption2: settings?.integrations?.whatsapp?.botOption2 } } }
+                                    } : null}
+                                />
                             </Suspense>
                         ) : (
                             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-sm max-w-2xl mx-auto mt-12 animate-in zoom-in">
