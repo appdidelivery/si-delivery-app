@@ -29,5 +29,7 @@ test('endpoint desativado não executa cadastro nem acessa o banco', async () =>
 test('rotas existentes de WhatsApp permanecem no backend', () => {
   assert.match(api, /\/api\/whatsapp-webhook/);
   assert.match(api, /\/api\/whatsapp-send/);
-  assert.match(api, /integrations\.whatsapp\.phoneNumberId/);
+  assert.match(api, /await findWhatsAppConnection\(db,phoneNumberId,/);
+  const router = read('../server/whatsappMultistore.js');
+  assert.match(router, /integrations\.whatsapp\.phoneNumberId/);
 });
