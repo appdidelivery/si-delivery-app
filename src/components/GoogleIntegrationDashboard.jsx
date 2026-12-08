@@ -409,7 +409,7 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-xl max-w-3xl mx-auto mt-10">
                 <FaGoogle size={48} className="text-blue-600 mx-auto mb-6" />
                 <h2 className="text-4xl font-black text-slate-800 mb-2 uppercase italic">Google Meu Negócio</h2>
-                <p className="text-slate-500 font-bold mb-8 text-sm">Conecte sua loja para sincronizar dados e dominar as buscas locais.</p>
+                <p className="text-slate-500 font-bold mb-8 text-sm">Conecte sua loja para sincronizar dados e dominar as buscas locais. A Velo valida o estabelecimento antes de liberar o acesso.</p>
                 {locationError && <p role="alert" className="text-red-700 mb-4">{locationError}</p>}
                 <div className="flex gap-4 justify-center">
                     <button onClick={connectGoogle} disabled={connecting} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black uppercase shadow-lg hover:bg-blue-700">

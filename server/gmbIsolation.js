@@ -42,8 +42,8 @@ function unseal(value,path){const [iv,body,tag]=String(value).split('.').map(x=>
 async function read(path){const data=await readGooglePrivate(path);return data===null?null:unseal(data,path);}
 async function write(path,data,options={}){await createGooglePrivate(path,seal(data,path),options);}
 export async function readGmbRecord(storeId){return await read(storePath(storeId));}
-export async function saveGmbRecord(db,storeId,record){
-  await write(storePath(storeId),record,{overwrite:true});
+export async function saveGmbRecord(db,storeId,record,{overwrite=true}={}){
+  await write(storePath(storeId),record,{overwrite});
   const a=record.active;
   const metadata={authorized:Boolean(a||record.pending),connected:Boolean(a?.locationId),locationId:a?.locationId||null,accountId:a?.accountId||null,locationTitle:a?.locationTitle||null,secureBinding:true};
   await db.collection('settings').doc(storeId).set({integrations:{google_my_business:metadata}},{mergeFields:['integrations.google_my_business']});
@@ -88,14 +88,15 @@ export async function getGmbRecord(db,storeId,role){
   // against Google before preserving it. No credentials are returned to the client.
   if(role!=='superadmin')return {active:null,pending:null,legacy:true};
   const candidate={accessToken:old.accessToken,refreshToken:old.refreshToken||null,expiresAt:(old.connectedAt?.toMillis?.()||0)+Number(old.expiresIn||3600)*1000};
-  const locations=await listGmbLocations(await gmbToken(candidate));
+  let locations;
+  try{locations=await listGmbLocations(await gmbToken(candidate));}catch{return {active:null,pending:null,legacy:true};}
   const matches=locations.filter(x=>x.locationId===normalizeGmbLocation(old.locationId)&&(!old.accountId||String(old.accountId)===x.accountId));
   const chosen=matches.length===1?matches[0]:null;
   return saveGmbRecord(db,storeId,chosen?{active:{...candidate,locationId:chosen.locationId,accountId:chosen.accountId,locationTitle:chosen.title},pending:null}:{active:null,pending:candidate});
 }
 export async function requireGmbActive(db,storeId,user,requested){
   const role=await gmbRole(db,user,storeId),record=await getGmbRecord(db,storeId,role);
-  if(!record.active?.locationId)throw failGmb('Vínculo Google pendente de validação pela Velo.',409);
+  if(!record.active?.locationId||!/^\d+$/.test(String(record.active.accountId||'')))throw failGmb('Vínculo Google pendente de validação pela Velo.',409);
   if(requested!==undefined)assertGmbLocation(record.active,requested);
   return record.active;
 }
@@ -103,7 +104,7 @@ const redirectUri='https://app.velodelivery.com.br/api/google-callback';
 const sessionPath=s=>'gmb/session/'+s+'.json';
 export async function beginGmbOAuth(db,user,storeId){
   const role=await gmbRole(db,user,storeId);
-  const record=await getGmbRecord(db,storeId,role);
+  const record=role==='superadmin'?(await readGmbRecord(storeId)||{}):await getGmbRecord(db,storeId,role);
   if(role!=='superadmin'&&(record.active||record.pending||record.legacy))throw failGmb('Solicite a reconexão à administração Velo.');
   if(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET)throw failGmb('Google OAuth indisponível.',503);
   const state='velo_gmb_'+crypto.randomBytes(32).toString('hex'),verifier=crypto.randomBytes(32).toString('base64url');
@@ -120,7 +121,7 @@ export async function finishGmbOAuth(db,auth,code,state){
   const user={...(u.customClaims||{}),uid:u.uid,email:u.email,email_verified:u.emailVerified};
   const role=await gmbRole(db,user,session.storeId);
   if(role!==session.role)throw failGmb('Permissão alterada.');
-  const record=await getGmbRecord(db,session.storeId,role);
+  const record=role==='superadmin'?(await readGmbRecord(session.storeId)||{}):await getGmbRecord(db,session.storeId,role);
   if(role!=='superadmin'&&(record.active||record.pending||record.legacy))throw failGmb('Solicite reconexão à Velo.');
   await write('gmb/used/'+state+'.json',{used:true},{temporary:true});
   const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:redirectUri,code,code_verifier:session.verifier,grant_type:'authorization_code'}),signal:AbortSignal.timeout(12000)});
@@ -130,6 +131,6 @@ export async function finishGmbOAuth(db,auth,code,state){
   // until a platform administrator explicitly chooses a new location.
   const latest=await readGmbRecord(session.storeId);
   if(role!=='superadmin'&&(latest?.active||latest?.pending))throw failGmb('Já existe autorização para esta loja.');
-  await saveGmbRecord(db,session.storeId,{active:latest?.active||record.active||null,pending});
+  await saveGmbRecord(db,session.storeId,{active:latest?.active||record.active||null,pending},{overwrite:role==='superadmin'});
   return /^[a-z0-9-]+$/.test(session.storeId)?'https://'+session.storeId+'.velodelivery.com.br/admin?google_connected=true':'https://app.velodelivery.com.br/admin?google_connected=true';
 }

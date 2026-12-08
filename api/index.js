@@ -93,10 +93,12 @@ async function transferVfoodOnChain(senderSecretKeyJson, receiverPublicKeyString
 async function getGoogleAuthToken(storeId = null) {
     try {
         if (storeId) {
-            const secured = await readGmbRecord(storeId);
-            if (secured?.active) return await gmbToken(secured.active);
             const storeSnap = await db.collection('settings').doc(storeId).get();
             const googleConfig = storeSnap.data()?.integrations?.google_my_business;
+            if (googleConfig?.secureBinding) {
+                const secured=await readGmbRecord(storeId);
+                if(secured?.active)return await gmbToken(secured.active);
+            }
 
             if (googleConfig?.accessToken) {
                 const isExpired = (Date.now() - (googleConfig.connectedAt?.toMillis() || 0)) > 3500000;
@@ -550,7 +552,8 @@ export default async function handler(req, res) {
         '/api/wallet-create'             // 🟢 NOVO: Libera a criação de carteira B2C (Sem Token Admin)
     ];
     // Se a rota atual NÃO estiver na lista pública, exige autenticação
-    if (!publicRoutes.includes(path)) {
+    const isGoogleReviewCron = path === '/api/sync-google-reviews' && req.method === 'GET' && Boolean(process.env.CRON_SECRET) && req.headers.authorization === 'Bearer '+process.env.CRON_SECRET;
+    if (!publicRoutes.includes(path) && !isGoogleReviewCron) {
         // Suporta as duas formas de escrita do cabeçalho
         const authHeader = req.headers.authorization || req.headers.Authorization;
         
@@ -8661,7 +8664,7 @@ Retorne APENAS um JSON válido com 3 chaves:
         try {
             const { storeId: targetStoreId } = req.body;
             if(targetStoreId) await gmbRole(db,req.user,targetStoreId);
-            else if(!isGmbSuperadmin(req.user)) return res.status(403).json({error:'Acesso negado.'});
+            else if(!isGoogleReviewCron && !isGmbSuperadmin(req.user)) return res.status(403).json({error:'Acesso negado.'});
             console.log(`🔄 Iniciando Sincronização de Avaliações ${targetStoreId ? `para ${targetStoreId}` : 'Global'}...`);
             
             // Se recebeu storeId, busca apenas essa, senão busca todas

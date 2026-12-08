@@ -39,3 +39,5 @@ test('discovery and selection are guarded before reading record, legacy OAuth is
  assert.match(ui,/canManageLocations && authorized/);
  assert.match(ui,/canManageLocations && <button onClick=\{loadLocations\}/);
 });
+
+test('merchant OAuth cannot replace an existing private binding; callback consumes one-time state',()=>{const s=readFileSync(new URL('../server/gmbIsolation.js',import.meta.url),'utf8');assert.match(s,/overwrite:role==='superadmin'/);assert.match(s,/code_challenge_method:'S256'/);assert.match(s,/session\.expiresAt<Date\.now\(\)/);});
