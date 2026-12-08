@@ -1,3 +1,4 @@
+import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
 import sitemapHandler from '../server/apiHandlers/sitemap.js';
 import llmsHandler from '../server/apiHandlers/llms.js';
@@ -32,6 +33,7 @@ import { hasMarketingOptIn, hasEligibleMarketingConsent, normalizeMarketingPhone
 import { handleChangeTeamPassword } from '../server/changeTeamPassword.js';
 import { handleLinvixRequest, syncLinvixStore } from '../lib/linvix.js';
 import { handleMetaWhatsAppSignup } from '../server/metaWhatsAppEmbeddedSignup.js';
+import { readStoreTemplates, verifyWabaPhone } from '../server/whatsappTemplateCatalog.js';
 
 // --- IMPORTAÇÕES OFICIAIS SOLANA ---
 // 🛡️ REMOVIDO: Imports estáticos da Solana causam Erro 500 (ERR_REQUIRE_ESM) na Vercel.
@@ -573,6 +575,11 @@ export default async function handler(req, res) {
    // ------------------------------------------------------------------------
     // CAMPANHAS POR OCASIÃO — usa a API monolítica para não criar Functions extras.
     // ------------------------------------------------------------------------
+    if (path === '/api/google-connect') return handleGoogleConnect(req, res, { db, assertStoreAccess: assertGoogleIntegrationAccess });
+    if (path === '/api/google-callback' && typeof req.query.state === 'string' && req.query.state.startsWith('velo_gc_')) {
+        if (req.method !== 'GET') return res.status(405).end();
+        return handleGoogleConnectCallback(req, res, db);
+    }
     const occasionRoutes = {
         '/api/whatsapp-retention-wed': 'wed',
         '/api/whatsapp-retention-fri': 'fri',
@@ -2507,6 +2514,32 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
         try {
             // Segurança multi-tenant: um usuário autenticado só pode operar a própria loja.
             await assertStoreAccess(req.user, storeId);
+            // Catalog and linking always use fresh, tenant-scoped settings. Never return credentials.
+            if (action === 'list_templates' || action === 'link_waba') {
+                res.setHeader('Cache-Control', 'private, no-store');
+                const ref = db.collection('settings').doc(storeId);
+                const wa = (await ref.get()).data()?.integrations?.whatsapp || {};
+                if (!wa.phoneNumberId || !wa.apiToken) return res.status(409).json({error:'Salve as credenciais oficiais primeiro.'});
+                try {
+                    if (action === 'list_templates') return res.status(200).json(await readStoreTemplates(wa));
+                    const wabaId = String(req.body.wabaId || '').trim();
+                    if (!/^\d{6,30}$/.test(wabaId)) return res.status(400).json({error:'Informe um WABA ID válido.'});
+                    const existing = String(wa.wabaId || wa.whatsappBusinessAccountId || '');
+                    if (existing && existing !== wabaId) return res.status(409).json({error:'Já existe outra WABA vinculada. A integração foi preservada.'});
+                    await verifyWabaPhone(wabaId, wa);
+                    await db.runTransaction(async tx => {
+                        const current = (await tx.get(ref)).data()?.integrations?.whatsapp || {};
+                        if (String(current.phoneNumberId) !== String(wa.phoneNumberId) || current.apiToken !== wa.apiToken || String(current.wabaId || current.whatsappBusinessAccountId || '') !== existing) {
+                            throw Object.assign(new Error('A integração mudou durante a validação. Atualize o painel.'), {statusCode:409});
+                        }
+                        if (!existing) tx.update(ref, {'integrations.whatsapp.wabaId':wabaId});
+                    });
+                    global._veloVercelCache?.delete(`settings_wa_${storeId}`);
+                    return res.status(200).json({success:true,wabaId});
+                } catch (err) {
+                    return res.status(err.statusCode || 503).json({error:err.statusCode ? err.message : 'Não foi possível validar o catálogo. Tente novamente.'});
+                }
+            }
             // 🚨 BLINDAGEM DE COTA: Usa o Cache em Memória RAM da Vercel (Reduz 99% das leituras)
             let settingsData = null;
             const cacheKey = `settings_wa_${storeId}`;
@@ -2532,6 +2565,27 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
             }
 
             const { phoneNumberId, apiToken } = waConfig;
+            // Fail closed for catalog-based manual campaigns; existing automations are unchanged.
+            if (['broadcast', 'broadcast_reactivation', 'send_catalog_template'].includes(action)) {
+                const fresh = (await db.collection('settings').doc(storeId).get()).data()?.integrations?.whatsapp || {};
+                try {
+                    if (String(fresh.phoneNumberId) !== String(phoneNumberId) || fresh.apiToken !== apiToken) {
+                        return res.status(409).json({error:'A conexão foi atualizada. Tente novamente após atualizar o painel.'});
+                    }
+                    const catalog = await readStoreTemplates(fresh);
+                    const expectedCategory = action === 'send_catalog_template' ? 'UTILITY' : 'MARKETING';
+                    const selected = catalog.templates.find(t => t.name === templateName && t.language === 'pt_BR' && t.status === 'APPROVED' && t.category === expectedCategory);
+                    const vars = req.body.variables || [];
+                    const supportedDynamic = action !== 'send_catalog_template' && selected && !selected.unsupported &&
+                        ((storeId === 'csi' && templateName === 'velo_momentos_bebidas' && selected.bodyVariableCount === 1) ||
+                         (templateName === 'velo_lancamento_dinamico' && selected.bodyVariableCount === 2));
+                    if (!selected || (!selected.staticSend && !supportedDynamic) || !Array.isArray(vars) || vars.length !== selected.bodyVariableCount) {
+                        return res.status(409).json({error:'Modelo não aprovado, incompatível ou não pertencente à WABA desta loja. Atualize os modelos.'});
+                    }
+                } catch (err) {
+                    return res.status(err.statusCode || 503).json({error:err.statusCode ? err.message : 'Não foi possível validar o modelo na Meta.'});
+                }
+            }
             const GRAPH_API_URL = `https://graph.facebook.com/v25.0/${phoneNumberId}/messages`;
 
             // --- 🛡️ MOTOR DE FAILOVER INTELIGENTE ---
@@ -3468,7 +3522,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
             }
 
             // --- INÍCIO: ENVIAR TEMPLATE INDIVIDUAL (ABRIR JANELA 24H) ---
-            if (action === 'send_template') {
+            if (action === 'send_template' || action === 'send_catalog_template') {
                 const templateVariables = req.body.variables || []; // Captura variáveis dinâmicas
                 if (!templateName || !toPhone) return res.status(400).json({ error: 'Template e telefone são obrigatórios' });
                 
@@ -3477,7 +3531,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                 if (!safePhone) return res.status(400).json({ success:false, error:'Destinatário inválido: informe DDD e telefone válidos.' });
 
                 // CSI usa exclusivamente a Cloud API; nunca Evolution como fallback.
-                const metaResponse = await sendMessageToMeta(safePhone, templateName, 'pt_BR', templateVariables, { allowFailover: storeId !== 'csi' });
+                const metaResponse = await sendMessageToMeta(safePhone, templateName, 'pt_BR', templateVariables, { allowFailover: action !== 'send_catalog_template' && storeId !== 'csi' });
                 
                 if (metaResponse.ok) {
                     // Registra a mensagem no banco para aparecer no painel do lojista (agora mostrando as variáveis também)
@@ -8320,8 +8374,9 @@ Retorne APENAS um JSON válido com 3 chaves:
             const periodDays = days ? Number(days) : 30;
             const startDateStr = `${periodDays}daysAgo`;
 
-            // 1. Pega o Token OAuth Seguro do Lojista
-            const activeToken = await getGoogleAuthToken(storeId);
+            await assertStoreAccess(req.user, storeId);
+            if (!/^\d+$/.test(String(measurementId))) return res.status(400).json({ error: 'Propriedade GA4 inválida.' });
+            const activeToken = await getConnectedAnalyticsToken(db, storeId, measurementId, req.user) || await getGoogleAuthToken(storeId);
 
             // 2. Faz a requisição nativa para a API REST do GA4 (SEM PACOTES EXTERNOS!)
             const ga4Response = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${measurementId}:runReport`, {

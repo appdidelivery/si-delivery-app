@@ -5,6 +5,7 @@ import { useStore } from '../context/StoreContext';
 import { Search, MoreVertical, Paperclip, Mic, Send, User, CheckCheck, Reply, X, Square, Image as ImageIcon, Trash2, Edit3, Save, Info, Phone, ArrowLeft, Store, Loader2, Plus, Bell, BellOff, Megaphone, Package, ShoppingCart, MapPin, Ban, DownloadCloud, BarChart3, Trophy } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { authenticatedFetch } from '../utils/apiAuth';
+import { useWhatsAppTemplates, WhatsAppCatalogStatus, canSendCatalogTemplate, templateOptionLabel } from './WhatsAppTemplateCatalog';
 import { resolveWhatsAppChatRecipient, matchesWhatsAppChatSearch } from '../../lib/whatsappReplyRecipient.js';
 import { getStorePublicOrigin } from '../utils/domainHelper';
 import { MAX_CHAT_PRODUCTS, buildChatProductShare, formatChatProductPrice, chatProductImageUrl, matchesChatProductSearch, isChatCatalogProductVisible } from '../lib/chatProductShare.js';
@@ -18,19 +19,16 @@ const safeEncode = (text) => {
     }
 };
 
-export default function AdminChat({ canManageSound = false }) {
-    const { store } = useStore();
-    const storeId = store?.slug; 
-    const storeSignals = [
-        store?.storeNiche,
-        store?.seoCategory,
-        store?.name,
-        store?.slogan,
-        store?.description
-    ].filter(Boolean).join(' ').toLowerCase();
-    const isBeverageStore = storeId === 'csi' || /bebida|adega|conveni|drink|liquor/.test(storeSignals);
-
+export default function AdminChat({ canManageSound = false, storeId, storeProfile }) {
+    // O painel resolve o tenant e já utiliza este ID nos listeners e permissões.
+    // Nunca recorrer ao contexto de outro estabelecimento para consultas ou envios.
+    const { store: contextStore } = useStore();
+    const matchingContext = storeId && contextStore?.slug === storeId ? contextStore : null;
+    const store = { ...matchingContext, ...storeProfile };
     const [messages, setMessages] = useState([]);
+    const [chatLoading, setChatLoading] = useState(true);
+    const [chatLoadError, setChatLoadError] = useState('');
+    const [chatRetry, setChatRetry] = useState(0);
     const [products, setProducts] = useState([]);
     const [catalogError, setCatalogError] = useState('');
     const [showProductPicker, setShowProductPicker] = useState(false);
@@ -220,12 +218,20 @@ export default function AdminChat({ canManageSound = false }) {
 
     const [showNewChatModal, setShowNewChatModal] = useState(false);
     const [newChatPhone, setNewChatPhone] = useState('');
-    const [isImporting, setIsImporting] = useState(false);
     const [selectedTemplate, setSelectedTemplate] = useState('');
     const [isSendingTemplate, setIsSendingTemplate] = useState(false);
 
     const [showBroadcastModal, setShowBroadcastModal] = useState(false);
     const [broadcastTemplate, setBroadcastTemplate] = useState('');
+    const templateCatalog = useWhatsAppTemplates(storeId, showNewChatModal || showBroadcastModal);
+    const utilityTemplates = templateCatalog.templates.filter(t => t.category === 'UTILITY');
+    const marketingTemplates = templateCatalog.templates.filter(t => t.category === 'MARKETING');
+    const selectedUtility = utilityTemplates.find(t => t.name === selectedTemplate && t.language === 'pt_BR');
+    const selectedMarketing = marketingTemplates.find(t => t.name === broadcastTemplate && t.language === 'pt_BR');
+    const utilityReady = !templateCatalog.loading && canSendCatalogTemplate(selectedUtility, 'UTILITY', storeId);
+    const marketingReady = !templateCatalog.loading && canSendCatalogTemplate(selectedMarketing, 'MARKETING', storeId);
+    const useOccasion = marketingReady && broadcastTemplate === 'velo_momentos_bebidas' && selectedMarketing.bodyVariableCount === 1;
+    const useProduct = marketingReady && broadcastTemplate === 'velo_lancamento_dinamico' && selectedMarketing.bodyVariableCount === 2;
     const [isBroadcasting, setIsBroadcasting] = useState(false);
     const [broadcastSelectedProduct, setBroadcastSelectedProduct] = useState('');
     const [broadcastAudienceMode, setBroadcastAudienceMode] = useState('reactivation');
@@ -262,10 +268,6 @@ export default function AdminChat({ canManageSound = false }) {
         const newState = !isMuted;
         setIsMuted(newState);
         localStorage.setItem('mute_whatsapp_sound', newState.toString());
-    };
-
-    const handleImportCSV = (e) => {
-        alert("Função de importação em lote será ativada em breve.");
     };
 
     const handleReactivationPreview = async () => {
@@ -352,7 +354,7 @@ export default function AdminChat({ canManageSound = false }) {
     };
 
     const handleBroadcastAllAuthorized = async () => {
-        if (!storeId || !broadcastTemplate || !basePreview?.sendableNow || isBroadcasting) return;
+        if (!storeId || !marketingReady || !basePreview?.sendableNow || isBroadcasting) return;
         const estimatedCount = Number(basePreview.eligibleCount || 0);
         if (!window.confirm(
             `Enviar o template "${broadcastTemplate}" automaticamente a TODOS os ${estimatedCount} contatos autorizados da base geral?\\n\\n` +
@@ -360,8 +362,8 @@ export default function AdminChat({ canManageSound = false }) {
             'O envio pode gerar cobranças na Meta. Mantenha o painel aberto durante o processamento.'
         )) return;
         let variablesToSend = [];
-        if (broadcastTemplate === 'velo_momentos_bebidas') variablesToSend = [broadcastOccasion];
-        if (broadcastTemplate === 'velo_lancamento_dinamico') {
+        if (useOccasion) variablesToSend = [broadcastOccasion];
+        if (useProduct) {
             if (!broadcastSelectedProduct) return alert('Selecione o produto antes de enviar.');
             const prod = products.find(p => p.id === broadcastSelectedProduct);
             if (!prod) return alert('Produto selecionado não encontrado.');
@@ -451,7 +453,7 @@ export default function AdminChat({ canManageSound = false }) {
     };
 
     useEffect(() => {
-        if (showBroadcastModal && storeId) handleLoadLifecycleMetrics();
+        if (showBroadcastModal && storeId === 'csi') handleLoadLifecycleMetrics();
     }, [showBroadcastModal, storeId]);
 
     const formatMessageTime = (dateObj) => {
@@ -473,7 +475,14 @@ export default function AdminChat({ canManageSound = false }) {
     };
 
    useEffect(() => {
-        if (!storeId) return;
+        setMessages([]);
+        setChatLoadError('');
+        setChatLoading(true);
+        if (!storeId) {
+            setChatLoading(false);
+            setChatLoadError('Não foi possível identificar a loja. Reabra o painel.');
+            return;
+        }
         
         // OTIMIZAÇÃO EXTREMA: Traz conversas de apenas 3 dias. Deixa o chat levíssimo e em tempo real absoluto.
         const threeDaysAgo = new Date();
@@ -498,12 +507,17 @@ export default function AdminChat({ canManageSound = false }) {
             });
 
             setMessages(msgs);
+            setChatLoading(false);
+            setChatLoadError('');
         }, (error) => {
             console.error("🔥 Erro no onSnapshot do WhatsApp:", error);
+            setMessages([]);
+            setChatLoading(false);
+            setChatLoadError(error?.code === 'permission-denied' ? 'Acesso às conversas não autorizado.' : 'Não foi possível carregar as conversas.');
         });
 
         return () => unsubscribe();
-    }, [storeId]);
+    }, [storeId, chatRetry]);
 
     useEffect(() => {
         if (!storeId) {
@@ -1526,14 +1540,14 @@ export default function AdminChat({ canManageSound = false }) {
                         {isExportingGlobal ? <Loader2 size={20} className="animate-spin" /> : <DownloadCloud size={20} />}
                     </button>
 
-                    {/* BOTÃO DO LABORATÓRIO IA (TESTE A/B) */}
-                    <button 
+                    {/* Resultados legados do piloto CSI; não oferecer a outras lojas. */}
+                    {storeId === 'csi' && <button 
                         onClick={() => { setShowABTestModal(true); fetchAbMetrics(); }}
                         className="bg-purple-600 text-white p-2 rounded-lg hover:bg-purple-700 transition-colors shadow-sm"
                         title="Resultados Teste A/B (Retenção IA)"
                     >
                         <BarChart3 size={20} />
-                    </button>
+                    </button>}
 
                     <button 
                         onClick={() => setShowNewChatModal(true)}
@@ -1554,22 +1568,13 @@ export default function AdminChat({ canManageSound = false }) {
                                 </button>
                                 <h2 className="text-lg font-bold">Nova Conversa</h2>
                             </div>
-                            <div className="p-4 border-b border-gray-100 bg-blue-50 flex flex-col gap-2">
-                                <p className="text-[10px] font-bold text-blue-600 uppercase">Importação em Lote</p>
-                                <label className="flex items-center justify-center gap-2 w-full p-3 bg-white border-2 border-dashed border-blue-200 rounded-xl cursor-pointer hover:bg-blue-100 transition-colors">
-                                    {isImporting ? <Loader2 className="animate-spin text-blue-500" size={20} /> : <Paperclip className="text-blue-500" size={20} />}
-                                    <span className="text-xs font-bold text-blue-700">{isImporting ? 'Importando...' : 'Importar Agenda (CSV)'}</span>
-                                    <input type="file" accept=".csv" className="hidden" onChange={handleImportCSV} disabled={isImporting} />
-                                </label>
-                                <p className="text-[9px] text-blue-400 text-center">Arquivo deve conter: Nome;Telefone</p>
-                            </div>
-                            <div className="p-6 flex flex-col gap-4">
+                            <div className="p-6 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
                                 {/* BLINDAGEM VELO: Aviso Educativo sobre Regra da Meta */}
                                 <div className="bg-red-50 border border-red-200 p-3 rounded-xl flex gap-3 items-start">
                                     <div className="text-red-500 mt-0.5"><Info size={18} /></div>
                                     <p className="text-[11px] text-red-700 leading-relaxed font-medium">
                                         <strong className="block mb-1 text-red-800">⚠️ Regra do WhatsApp Oficial</strong>
-                                        Você só pode enviar mensagens manuais se o cliente tiver falado com a loja nas <strong>últimas 24 horas</strong>. Para iniciar conversa com contatos frios ou motoboys, utilize a ferramenta de <strong>Disparo / Campanhas</strong> com modelos aprovados pela Meta.
+                                        Mensagens livres exigem uma janela de atendimento de <strong>24 horas</strong> após o cliente escrever. Para iniciar atendimento, selecione um modelo de utilidade aprovado e pertinente. Ofertas devem usar Campanhas com consentimento.
                                     </p>
                                 </div>
 
@@ -1583,44 +1588,27 @@ export default function AdminChat({ canManageSound = false }) {
                                 />
 
                                <div className="mt-2">
-                                    <p className="text-sm text-gray-500 font-medium mb-2">Selecione o Template (Obrigatório p/ abrir janela):</p>
+                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} />
+                                    <p className="text-sm text-gray-500 font-medium my-2">Selecione um modelo de utilidade da sua loja:</p>
                                     <select 
                                         value={selectedTemplate}
                                         onChange={(e) => setSelectedTemplate(e.target.value)}
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-[#008069] text-gray-800 font-bold appearance-none cursor-pointer"
                                     >
-                                        <option value="">Sem template (Chat Livre - Risco de bloqueio)</option>
-                                        <option value="velo_atendimento_geral">👋 Iniciar Atendimento (Genérico)</option>
-                                        <option value="velo_contato_logistica">🛵 Contato sobre Entrega (Logística)</option>
-                                        {isBeverageStore ? (
-                                            <>
-                                                <option value="velo_oferta_nova">🧊 Novidades e Ofertas (Bebidas)</option>
-                                                <option value="velo_saudade_cliente">🥤 Saudade / Recuperação (Bebidas)</option>
-                                                <option value="velo_carrinho_bebidas">🛒 Carrinho abandonado</option>
-                                                <option value="1_velo_pos_venda_bebidas">✨ Pós-venda</option>
-                                                <option value="velo_segunda_compra_bebidas">🔁 Segunda compra</option>
-                                                <option value="velo_retencao_30_bebidas">30 dias · Retenção leve</option>
-                                                <option value="velo_retencao_60_bebidas">60 dias · Oportunidade</option>
-                                                <option value="velo_retencao_90_bebidas">90 dias · Recuperação</option>
-                                                    {storeId === 'csi' && <option value="velo_momentos_bebidas">🥤 Momentos e bebidas geladas</option>}
-                                            </>
-                                        ) : (
-                                            <>
-                                                <option value="velo_oferta_nova">🍔 Novidades e Ofertas (Marketing)</option>
-                                                <option value="velo_saudade_cliente">🥺 Saudade / Pós-venda (Recuperação)</option>
-                                            </>
-                                        )}
+                                        <option value="">Sem modelo — abrir conversa existente</option>
+                                        {utilityTemplates.map(t => <option key={t.id} value={t.language === 'pt_BR' ? t.name : t.id} disabled={!canSendCatalogTemplate(t, 'UTILITY', storeId)}>{templateOptionLabel(t, 'UTILITY', storeId)}</option>)}
                                     </select>
                                 </div>
 
                                 <button 
-                                    disabled={isSendingTemplate}
+                                    disabled={isSendingTemplate || (!!selectedTemplate && !utilityReady)}
                                     onClick={async () => {
                                         if (newChatPhone.length < 10) return alert("Número muito curto.");
                                         let finalPhone = newChatPhone;
                                         if (!finalPhone.startsWith('55')) finalPhone = `55${finalPhone}`;
                                         
                                         if (selectedTemplate) {
+                                            if (!utilityReady) return alert('Atualize e selecione um modelo de utilidade aprovado.');
                                             // --- DISPARO DE TEMPLATE OFICIAL DA META ---
                                             setIsSendingTemplate(true);
                                             try {
@@ -1628,7 +1616,7 @@ export default function AdminChat({ canManageSound = false }) {
                                                     method: 'POST',
                                                     headers: { 'Content-Type': 'application/json' },
                                                     body: JSON.stringify({
-                                                        action: 'send_template',
+                                                        action: 'send_catalog_template',
                                                         storeId: storeId,
                                                         toPhone: finalPhone,
                                                         templateName: selectedTemplate
@@ -1650,24 +1638,21 @@ export default function AdminChat({ canManageSound = false }) {
                                                 setIsSendingTemplate(false);
                                             }
                                         } else {
-                                            // --- ABERTURA DE CHAT LIVRE (SEM TEMPLATE) ---
-                                            setActiveChat(finalPhone);
+                                            const existingPhone = Object.keys(chats).find(phone => {
+                                                const digits = String(phone).replace(/\D/g, '');
+                                                const target = finalPhone.replace(/^55/, '');
+                                                return digits.replace(/^55(?=\d{10,11}$)/, '') === target;
+                                            });
+                                            if (!existingPhone) return alert('Nenhuma conversa existente com esse telefone. Selecione um modelo aprovado ou aguarde o cliente escrever.');
+                                            setActiveChat(existingPhone);
                                             setShowNewChatModal(false);
                                             setNewChatPhone('');
-                                            await addDoc(collection(db, 'whatsapp_inbound'), {
-                                                storeId: storeId,
-                                                to: finalPhone,
-                                                text: 'Iniciou conversa livre via painel',
-                                                receivedAt: serverTimestamp(),
-                                                status: 'read',
-                                                direction: 'outbound'
-                                            });
                                         }
                                     }}
                                     className={`w-full text-white py-4 rounded-xl font-bold uppercase tracking-widest text-xs shadow-md transition-all flex items-center justify-center gap-2 mt-2 ${selectedTemplate ? 'bg-[#008069] hover:bg-[#016d5a]' : 'bg-gray-400 hover:bg-gray-500'}`}
                                 >
                                     {isSendingTemplate ? <Loader2 className="animate-spin" size={18} /> : null}
-                                    {selectedTemplate ? 'Enviar Template e Abrir Chat' : 'Abrir Chat Livre'}
+                                    {selectedTemplate ? 'Enviar Modelo e Abrir Chat' : 'Abrir Conversa Existente'}
                                 </button>
                             </div>
                         </div>
@@ -1694,7 +1679,7 @@ export default function AdminChat({ canManageSound = false }) {
                                 </div>
 
 
-                                <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-sm">
+                                {storeId === 'csi' ? <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-sm">
                                     <div className="flex items-center justify-between gap-3 mb-3">
                                         <div>
                                             <p className="text-[10px] uppercase tracking-widest text-slate-400 font-black">Resultados da Jornada Automática</p>
@@ -1780,7 +1765,7 @@ export default function AdminChat({ canManageSound = false }) {
                                             {isLoadingLifecycleMetrics ? 'Calculando resultados...' : 'Ainda não há disparos automáticos suficientes para exibir resultados.'}
                                         </div>
                                     )}
-                                </div>
+                                </div> : <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">Jornadas automáticas de recompra e retenção ainda não disponíveis para esta loja. Campanhas manuais usam os modelos oficiais aprovados e o consentimento dos clientes.</p>}
 
                                 <div className="mt-2">
                                     <p className="text-sm text-gray-700 font-bold mb-2">Público da campanha:</p>
@@ -1792,7 +1777,6 @@ export default function AdminChat({ canManageSound = false }) {
                                             setBasePreview(null);
                                             setAudienceContacts([]);
                                             setAudienceContactsPage(1);
-                                            if (e.target.value === 'reactivation' && !broadcastTemplate) setBroadcastTemplate('velo_saudade_cliente');
                                         }}
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-blue-600 text-gray-800 font-medium border border-gray-200 shadow-sm"
                                     >
@@ -1843,7 +1827,7 @@ export default function AdminChat({ canManageSound = false }) {
                                                 <div className="flex justify-between font-black"><span>Próximo lote disponível</span><b>{basePreview.sendableNow}</b></div>
                                                 <div className="flex justify-between"><span>Tentativas de campanha hoje</span><b>{basePreview.alreadyAttemptedToday ?? '—'}</b></div>
                                                 <div className="flex justify-between"><span>Restante hoje</span><b>{basePreview.remainingToday == null ? 'Sem teto interno' : basePreview.remainingToday}</b></div>
-                                                <p className="text-xs">Até {basePreview.batchSizeLimit || 20} por lote, sem teto diário interno para campanhas autorizadas. Limites de qualidade e envio da Meta continuam válidos.</p>
+                                                <p className="text-xs">Até {basePreview.batchSizeLimit || 20} por lote, respeitando a cota diária e os limites da Meta para campanhas autorizadas. Limites de qualidade e envio da Meta continuam válidos.</p>
                                                 <p className="text-blue-800 mt-2">Pedidos consultados: {basePreview.scannedOrders ?? '—'}; mensagens consultadas: {basePreview.scannedMessages ?? '—'}; autorizações consultadas: {basePreview.scannedConsents ?? '—'}.</p>
                                                 {basePreview.truncated && <p className="text-amber-700 font-semibold">Leitura parcial: o histórico atingiu o limite de segurança. Números podem aumentar.</p>}
                                                 <p className="text-xs text-blue-900">Conversa iniciada pelo cliente não é, por si só, autorização para campanha. Para responder às consultas recentes, use o chat de atendimento.</p>
@@ -1964,49 +1948,19 @@ export default function AdminChat({ canManageSound = false }) {
                                 )}
 
                                 <div className="mt-2">
-                                    <p className="text-sm text-gray-700 font-bold mb-2">Selecione a Campanha (Template):</p>
+                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} />
+                                    <p className="text-sm text-gray-700 font-bold my-2">Selecione um modelo de marketing da sua loja:</p>
                                     <select 
                                         value={broadcastTemplate}
                                         onChange={(e) => { setBroadcastTemplate(e.target.value); setBasePreview(null); }}
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-blue-600 text-gray-800 font-medium appearance-none cursor-pointer border border-gray-200 shadow-sm"
                                     >
                                         <option value="">Selecione um modelo aprovado...</option>
-                                        {isBeverageStore ? (
-                                            <>
-                                                <optgroup label="Bebidas e Conveniência">
-                                                    <option value="velo_oferta_nova">🧊 Novidades e Ofertas</option>
-                                                    <option value="velo_saudade_cliente">🥤 Saudade / Recuperar Clientes</option>
-                                                    <option value="velo_carrinho_bebidas">🛒 Carrinho abandonado</option>
-                                                    <option value="1_velo_pos_venda_bebidas">✨ Pós-venda</option>
-                                                    <option value="velo_segunda_compra_bebidas">🔁 Incentivo à segunda compra</option>
-                                                    <option value="velo_retencao_30_bebidas">30 dias · Retenção leve</option>
-                                                    <option value="velo_retencao_60_bebidas">60 dias · Oportunidade</option>
-                                                    <option value="velo_retencao_90_bebidas">90 dias · Recuperação</option>
-                                                    {storeId === 'csi' && <option value="velo_momentos_bebidas">🥤 Momentos e bebidas geladas · Futebol e fim de semana</option>}
-                                                </optgroup>
-                                                <optgroup label="Atendimento">
-                                                    <option value="velo_contato_logistica">🛵 Contato sobre Entrega</option>
-                                                    <option value="velo_atendimento_geral">💬 Atendimento Geral</option>
-                                                </optgroup>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <optgroup label="Marketing e Vendas">
-                                                    <option value="velo_promo_fds">🎉 Promoção de Sextou/Fim de Semana</option>
-                                                    <option value="velo_clima_fome">🌧️ Gatilho de Chuva/Frio</option>
-                                                    <option value="velo_oferta_nova">🍔 Novidades e Ofertas</option>
-                                                    <option value="velo_saudade_cliente">🥺 Saudade / Recuperar Clientes</option>
-                                                    <option value="velo_lancamento_dinamico">🚀 Lançamento Dinâmico (Escolher Produto)</option>
-                                                </optgroup>
-                                                <optgroup label="Pós-venda">
-                                                    <option value="velo_feedback_pedido">⭐ Pedir Avaliação na Base</option>
-                                                </optgroup>
-                                            </>
-                                        )}
+                                        {marketingTemplates.map(t => <option key={t.id} value={t.language === 'pt_BR' ? t.name : t.id} disabled={!canSendCatalogTemplate(t, 'MARKETING', storeId)}>{templateOptionLabel(t, 'MARKETING', storeId)}</option>)}
                                     </select>
                                 </div>
 
-                                {broadcastTemplate === 'velo_momentos_bebidas' && storeId === 'csi' && (
+                                {useOccasion && (
                                     <div className="rounded-xl bg-sky-50 border border-sky-200 p-3 space-y-2">
                                         <label className="block font-bold text-xs text-sky-900">Ocasião do modelo aprovado</label>
                                         <select value={broadcastOccasion}
@@ -2021,7 +1975,7 @@ export default function AdminChat({ canManageSound = false }) {
                                     </div>
                                 )}
                                 {/* SELETOR DINÂMICO DE PRODUTO PARA LANÇAMENTO */}
-                                {broadcastTemplate === 'velo_lancamento_dinamico' && (
+                                {useProduct && (
                                     <div className="mt-2 animate-in fade-in slide-in-from-top-2">
                                         <p className="text-sm text-slate-700 font-bold mb-2 flex items-center gap-2"><Package size={16}/> Qual produto você está lançando?</p>
                                         <select 
@@ -2040,8 +1994,9 @@ export default function AdminChat({ canManageSound = false }) {
                                 )}
 
                                 <button 
-                                    disabled={isBroadcasting || !broadcastTemplate || (broadcastAudienceMode === 'reactivation' && !reactivationPreview) || (broadcastAudienceMode === 'all' && (!basePreview || basePreview.sendableNow === 0))}
+                                    disabled={isBroadcasting || !marketingReady || (broadcastAudienceMode === 'reactivation' && !reactivationPreview) || (broadcastAudienceMode === 'all' && (!basePreview || basePreview.sendableNow === 0))}
                                     onClick={async () => {
+                                        if (!marketingReady) return alert('Atualize e selecione um modelo de marketing aprovado.');
                                         const isReactivation = broadcastAudienceMode === 'reactivation';
                                         if (isReactivation && !reactivationPreview) {
                                             return alert("Calcule o público de reativação antes do envio.");
@@ -2052,17 +2007,17 @@ export default function AdminChat({ canManageSound = false }) {
 
                                         const confirmText = isReactivation
                                             ? `ATENÇÃO: enviar o template ${broadcastTemplate} para até ${reactivationPreview.sendableNow} cliente(s) com ${reactivationDays}+ dias sem comprar?\n\nO envio será feito somente pela API Oficial da Meta.`
-                                            : `ATENÇÃO: enviar o modelo ${broadcastTemplate} para até ${basePreview.sendableNow} cliente(s) elegível(is) neste lote?\n\nAté 20 por lote, sem teto diário interno. Envio apenas aos destinatários autorizados. Confirmar?`;
+                                            : `ATENÇÃO: enviar o modelo ${broadcastTemplate} para até ${basePreview.sendableNow} cliente(s) elegível(is) neste lote?\n\nAté 20 por lote, respeitando a cota diária e os limites da Meta. Envio apenas aos destinatários autorizados. Confirmar?`;
                                         if (!window.confirm(confirmText)) return;
                                         
                                         setIsBroadcasting(true);
                                         try {
                                             let variablesToSend = [];
-                                            if (broadcastTemplate === 'velo_momentos_bebidas') {
+                                            if (useOccasion) {
                                                 variablesToSend = [broadcastOccasion];
                                             }
                                             
-                                            if (broadcastTemplate === 'velo_lancamento_dinamico') {
+                                            if (useProduct) {
                                                 if (!broadcastSelectedProduct) {
                                                     setIsBroadcasting(false);
                                                     return alert("Selecione qual produto será lançado!");
@@ -2107,7 +2062,7 @@ export default function AdminChat({ canManageSound = false }) {
                                         }
                                     }}
                                     className={`w-full text-white py-4 rounded-xl font-bold uppercase tracking-widest text-xs shadow-md transition-all flex items-center justify-center gap-2 mt-4 ${
-                                        broadcastTemplate && (broadcastAudienceMode === 'reactivation' ? reactivationPreview : basePreview?.sendableNow > 0)
+                                        marketingReady && (broadcastAudienceMode === 'reactivation' ? reactivationPreview : basePreview?.sendableNow > 0)
                                             ? 'bg-blue-600 hover:bg-blue-700 active:scale-95'
                                             : 'bg-gray-300 cursor-not-allowed'
                                     }`}
@@ -2122,11 +2077,11 @@ export default function AdminChat({ canManageSound = false }) {
                                 {broadcastAudienceMode === 'all' && (
                                     <div className="mt-3 space-y-2">
                                         <button type="button" onClick={handleBroadcastAllAuthorized}
-                                            disabled={isBroadcasting || !broadcastTemplate || !basePreview?.sendableNow}
+                                            disabled={isBroadcasting || !marketingReady || !basePreview?.sendableNow}
                                             className="w-full bg-emerald-700 text-white py-4 rounded-xl font-bold disabled:opacity-50">
                                             {isBroadcasting ? 'Processando campanha...' : 'Enviar para TODOS os autorizados'}
                                         </button>
-                                        <p className="text-xs text-slate-600">O botão acima é para testes em grupos pequenos. Esta opção percorre automaticamente toda a base com autorização registrada, sem teto diário interno. Limites da Meta continuam válidos.</p>
+                                        <p className="text-xs text-slate-600">O botão acima é para testes em grupos pequenos. Esta opção percorre automaticamente toda a base com autorização registrada, respeitando a cota diária e os limites da Meta. Limites da Meta continuam válidos.</p>
                                         {broadcastAllProgress && (
                                             <p role="status" className="text-xs rounded-xl p-3 border border-blue-200 bg-white">
                                                 <b>{broadcastAllProgress.running ? 'Campanha em andamento' : broadcastAllProgress.error ? 'Campanha interrompida' : broadcastAllProgress.finished ? 'Campanha concluída' : 'Campanha pausada para continuar'}</b>
@@ -2232,7 +2187,7 @@ export default function AdminChat({ canManageSound = false }) {
 
                 {/* Lista de Chats */}
                 <div className="flex-1 overflow-y-auto bg-white custom-scrollbar">
-                    {chatList.length === 0 && <p className="p-6 text-center text-sm text-gray-500">Nenhuma mensagem ainda.</p>}
+                    {chatLoading ? <p role="status" className="p-6 text-center text-sm text-gray-500">Carregando conversas...</p> : chatLoadError ? <div role="alert" className="p-4 text-center text-sm text-red-700"><p>{chatLoadError}</p><button type="button" onClick={() => setChatRetry(n => n + 1)} className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-slate-800 font-bold">Tentar novamente</button></div> : chatList.length === 0 && <p className="p-6 text-center text-sm text-gray-500">Nenhuma mensagem ainda.</p>}
                     {chatList.map((chat) => {
                         const lastMsg = chat.msgs[chat.msgs.length - 1];
                         const dateObj = lastMsg?.receivedAt?.toDate ? lastMsg.receivedAt.toDate() : new Date(lastMsg?.receivedAt?.seconds * 1000 || Date.now());

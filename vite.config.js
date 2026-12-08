@@ -21,30 +21,9 @@ export default defineConfig({
     VitePWA({
       injectRegister: 'inline',
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg', 'logo-square.png', 'logo-padrao-velo.png', 'logo-loja.png', 'logo retangular Vero Delivery.png'],
-      manifest: {
-        name: 'Conveniência Santa Isabel',
-        short_name: 'Conv. Sta. Isabel',
-        theme_color: '#1d4ed8',
-        background_color: '#ffffff',
-        display: 'standalone',
-        scope: '/',
-        start_url: '/',
-        icons: [
-          {
-            src: '/logo-loja.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any maskable'
-          },
-          {
-            src: '/logo-loja.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any maskable'
-          }
-        ]
-      },
+      includeAssets: ['Logo Vero Delivery.png'],
+      // O manifesto único é servido por /manifest.json conforme o host da loja.
+      manifest: false,
       workbox: {
         // Não precacheia HTML: o painel precisa sempre receber o shell mais novo após deploy.
         globPatterns: ['**/*.{js,css,ico,png,svg,webp,jpg,jpeg}'],

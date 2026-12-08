@@ -1,10 +1,12 @@
 import { useStore } from '../../src/context/StoreContext';
 import React, { useState, useEffect } from 'react';
 import MultiStoreSwitcher from '../components/MultiStoreSwitcher';
+import { applyStoreBranding } from '../utils/storeBranding';
+import WhatsAppTemplateCatalog from '../components/WhatsAppTemplateCatalog';
 import ProductSalesReport from '../components/ProductSalesReport';
 import ProductCatalogImportExport from '../components/ProductCatalogImportExport';
 import InsightsProductSalesReport from '../components/InsightsProductSalesReport';
-import WhatsAppConnectionChoice from '../components/WhatsAppConnectionChoice';
+import GoogleConnectPanel from '../components/GoogleConnectPanel';
 import { db, auth } from '../../src/services/firebase';
 import {
     collection, onSnapshot, doc, updateDoc, deleteDoc,
@@ -621,7 +623,8 @@ export default function Admin() {
     // ----------------------------------------------
 
     // Loja (Settings) - MOVIDO PARA O TOPO PARA EVITAR TELA BRANCA
-    const [storeStatus, setStoreStatus] = useState({
+    const [brandingStoreId, setBrandingStoreId] = useState(null);
+    const [storeStatus, setStoreStatus] = useState({
         isOpen: true, 
         name: 'Carregando...',
         message: '', 
@@ -970,6 +973,29 @@ const educationalBanners = [
     }, [isMagicPromoModalOpen, orders, storeStatus]);
     const [products, setProducts] = useState([]);
     const [categories, setCategories] = useState([]);
+    const [featuredExpanded, setFeaturedExpanded] = useState(false);
+    const [featuredSearch, setFeaturedSearch] = useState('');
+    const [featuredPending, setFeaturedPending] = useState({});
+    const featuredInFlight = useRef(new Set());
+    useEffect(() => { setFeaturedExpanded(false); setFeaturedSearch(''); }, [storeId]);
+    const toggleStorefrontFeatured = async (product) => {
+        if (!storeId || product.storeId !== storeId || featuredInFlight.current.has(product.id)) return;
+        const key = product.id;
+        featuredInFlight.current.add(key);
+        setFeaturedPending(prev => ({ ...prev, [key]: true }));
+        try {
+            await runTransaction(db, async tx => {
+                const ref = doc(db, "products", key);
+                const snapshot = await tx.get(ref);
+                if (!snapshot.exists() || snapshot.data().storeId !== storeId) throw new Error('Produto não pertence à loja.');
+                tx.update(ref, { storefrontFeatured: snapshot.data().storefrontFeatured !== true });
+            });
+        } catch (error) { console.error("Erro ao alterar destaque:", error); alert("Não foi possível alterar o destaque."); }
+        finally {
+            featuredInFlight.current.delete(key);
+            setFeaturedPending(prev => { const next = { ...prev }; delete next[key]; return next; });
+        }
+    };
     
     // --- ESTADOS DE INSUMOS GLOBAIS ---
     const [ingredients, setIngredients] = useState([]);
@@ -1356,6 +1382,9 @@ const educationalBanners = [
     const[isIntegrationModalOpen, setIsIntegrationModalOpen] = useState(false);
     const[selectedIntegration, setSelectedIntegration] = useState(null);
     const [integrationForm, setIntegrationForm] = useState({});
+    const [googleAdvanced, setGoogleAdvanced] = useState(false);
+    const isGoogleConnect = ['ga4', 'gtm', 'gads'].includes(selectedIntegration?.id);
+    useEffect(() => { setGoogleAdvanced(false); }, [selectedIntegration?.id, isIntegrationModalOpen]);
     const [isMetaSdkLoaded, setIsMetaSdkLoaded] = useState(false);
 
     // INJEÇÃO ASSÍNCRONA DO META SDK (LAZY LOAD PARA PERFORMANCE)
@@ -2280,6 +2309,10 @@ const [vipMissions, setVipMissions] = useState([]);
             document.title = "Painel Lojista - Velo Delivery";
         }
     }, [storeStatus?.name, store?.name]);
+    useEffect(() => {
+        applyStoreBranding(brandingStoreId === storeId ? storeStatus : null, storeId);
+        return () => applyStoreBranding(null, null);
+    }, [storeId, brandingStoreId, storeStatus?.name, storeStatus?.storeLogoUrl, storeStatus?.logoUrl]);
     // --------------------------------------------------------------
 
     const[logoFile, setLogoFile] = useState(null);
@@ -2632,6 +2665,7 @@ const [vipMissions, setVipMissions] = useState([]);
         const unsubSt = onSnapshot(stRef, (d) => {
             if (d.exists()) {
                 const data = d.data();
+                setBrandingStoreId(storeId);
                 setStoreStatus({
                     ...data,
                     schedule: data.schedule || {}, // Garante que schedule existe
@@ -2641,6 +2675,7 @@ const [vipMissions, setVipMissions] = useState([]);
                     cnpj: data.cnpj || '',
                 });
             } else {
+                setBrandingStoreId(null);
                 setStoreStatus(prev => ({...prev, name: storeId}));
             }
         });
@@ -6680,7 +6715,23 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         {/* VALIDAÇÃO: Só exibe o Chat se o ID e o Token da Meta estiverem salvos */}
                         {settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken ? (
                             <Suspense fallback={<LoadingTab />}>
-                                <AdminChat canManageSound={canManageChatSound} />
+                                <AdminChat
+                                    key={storeId}
+                                    storeId={storeId}
+                                    canManageSound={canManageChatSound}
+                                    storeProfile={brandingStoreId === storeId ? {
+                                        name: storeStatus.name,
+                                        storeLogoUrl: storeStatus.storeLogoUrl,
+                                        slogan: storeStatus.slogan,
+                                        description: storeStatus.description,
+                                        storeNiche: storeStatus.storeNiche,
+                                        seoCategory: storeStatus.seoCategory,
+                                        address: storeStatus.address,
+                                        ownerEmail: storeStatus.ownerEmail,
+                                        customDomain: storeStatus.customDomain,
+                                        settings: { integrations: { whatsapp: { botOption2: settings?.integrations?.whatsapp?.botOption2 } } }
+                                    } : null}
+                                />
                             </Suspense>
                         ) : (
                             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-sm max-w-2xl mx-auto mt-12 animate-in zoom-in">
@@ -7823,6 +7874,26 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             <h1 className="text-4xl font-black italic tracking-tighter uppercase">Categorias</h1>
                            <button onClick={() => { setEditingCatId(null); setCatForm({ name: '', icon: 'List', order: 0, isActive: true }); setIsCatModalOpen(true); }} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black shadow-xl shadow-blue-100">+ NOVA CATEGORIA</button>
                         </div>
+                        <div className="bg-white rounded-3xl border-2 border-amber-200 shadow-sm overflow-hidden">
+                            <button type="button" aria-expanded={featuredExpanded} onClick={() => setFeaturedExpanded(v => !v)} className="flex items-center gap-4 w-full p-5 text-left hover:bg-amber-50">
+                                <div className="p-3 rounded-2xl bg-amber-100 text-amber-600"><Star size={24} fill="currentColor"/></div>
+                                <div className="flex-1"><div className="font-black text-slate-800 text-lg">Destaques <span className="ml-2 text-[10px] uppercase bg-slate-100 rounded px-2 py-1 text-slate-500">Categoria fixa do sistema</span></div><p className="text-sm text-slate-500">Selecione os produtos da vitrine no topo da loja · {products.filter(p => p.storeId === storeId && p.storefrontFeatured === true).length} marcados</p></div>
+                                <span className="text-xs font-bold text-blue-600">{featuredExpanded ? 'Fechar' : 'Selecionar itens'}</span><Lock size={16} className="text-slate-400"/>
+                            </button>
+                            {featuredExpanded && <div className="border-t border-amber-100 p-4">
+                                <input type="search" value={featuredSearch} onChange={e => setFeaturedSearch(e.target.value)} placeholder="Buscar produto ou categoria..." aria-label="Buscar produtos para Destaques" className="w-full p-3 rounded-xl border border-slate-200 mb-3"/>
+                                <p className="text-xs text-slate-500 mb-3">Produtos ocultos ou sem estoque não aparecem na vitrine. Os itens continuam nas categorias originais.</p>
+                                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                                    {products.filter(p => p.storeId === storeId && [p.name,p.category].join(' ').toLowerCase().includes(featuredSearch.toLowerCase().trim())).sort((a,b) => Number(b.storefrontFeatured === true) - Number(a.storefrontFeatured === true) || String(a.name || '').localeCompare(String(b.name || ''),'pt-BR')).map(p => (
+                                        <button type="button" key={p.id} disabled={!!featuredPending[p.id]} aria-pressed={p.storefrontFeatured === true} onClick={() => toggleStorefrontFeatured(p)} className="flex items-center gap-3 p-3 w-full text-left hover:bg-slate-50 disabled:opacity-50">
+                                            {p.imageUrl && <img src={p.imageUrl} alt="" loading="lazy" className="w-10 h-10 rounded-lg object-contain"/>}
+                                            <div className="flex-1 min-w-0"><div className="font-bold text-sm truncate">{p.name}</div><div className="text-xs text-slate-500">{p.category || 'Sem categoria'}{p.isActive === false ? ' · Oculto' : ''}</div></div>
+                                            <Star size={22} className={p.storefrontFeatured === true ? 'text-amber-500' : 'text-slate-300'} fill={p.storefrontFeatured === true ? 'currentColor' : 'none'}/>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>}
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                             {categories.map(c => (
                                 <div key={c.id} className="bg-white p-6 rounded-4xl border border-slate-100 flex justify-between items-center shadow-sm">
@@ -8027,6 +8098,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             <button onClick={() => setProductSmartFilter('zerado')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'zerado' ? 'bg-red-500 text-white border-red-500' : 'bg-white text-red-500 border-red-100 hover:bg-red-50'}`}>🚨 Estoque Zerado</button>
                             <button onClick={() => setProductSmartFilter('parado')} aria-pressed={productSmartFilter === 'parado'} title="Produtos com custo em estoque e sem vendas nos últimos 30 dias" className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'parado' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'}`}>⏳ Capital Parado +30d ({capitalParadoIds.size})</button>
                             <button onClick={() => setProductSmartFilter('fiscal')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'fiscal' ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-orange-500 border-orange-100 hover:bg-orange-50'}`}>⚠️ Pendência Fiscal</button>
+                            <button type="button" onClick={() => setProductSmartFilter('featured')} aria-pressed={productSmartFilter === 'featured'} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap border shadow-sm ${productSmartFilter === 'featured' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-amber-600 border-amber-200'}`}>★ Destaques</button>
                             <button onClick={() => setProductSmartFilter('imagem')} className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border shadow-sm ${productSmartFilter === 'imagem' ? 'bg-purple-500 text-white border-purple-500' : 'bg-white text-purple-500 border-purple-100 hover:bg-purple-50'}`}>🖼️ Sem Imagem</button>
                         </div>
 
@@ -8062,6 +8134,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 if (productSmartFilter === 'parado') matchesSmart = capitalParadoIds.has(p.id);
                                 if (productSmartFilter === 'fiscal') matchesSmart = !p.ncm || !p.cfop || !p.csosn_cst;
                                 if (productSmartFilter === 'imagem') matchesSmart = !p.imageUrl;
+                                if (productSmartFilter === 'featured') matchesSmart = p.storefrontFeatured === true;
 
                                 return matchesSearch && matchesCategory && matchesStatus && matchesSmart;
                             });
@@ -8238,6 +8311,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 
                                                     {/* COLUNA 3: Botões de Ação (Tamanho Fixo à direita, nunca são esmagados) */}
                                                     <div className="flex flex-col justify-center gap-2 shrink-0 relative z-10 w-10">
+                                                        <button type="button" disabled={!!featuredPending[p.id]} onClick={() => toggleStorefrontFeatured(p)} aria-pressed={p.storefrontFeatured === true} aria-label={p.storefrontFeatured === true ? 'Remover dos destaques' : 'Adicionar aos destaques'} title={p.storefrontFeatured === true ? 'Remover dos destaques' : 'Adicionar aos destaques'} className={`p-2 rounded-lg disabled:opacity-50 ${p.storefrontFeatured === true ? 'bg-amber-100 text-amber-600' : 'bg-slate-50 text-slate-400 hover:bg-amber-50'}`}><Star size={18} fill={p.storefrontFeatured === true ? 'currentColor' : 'none'}/></button>
 
                                                         <button onClick={() => handleQuickToggleProduct(p)} className={`p-2.5 rounded-xl transition-all shadow-sm ${p.isActive === false ? 'bg-red-50 text-red-600 border border-red-100 hover:bg-red-100' : 'bg-green-50 text-green-600 border border-green-100 hover:bg-green-100'}`} title={p.isActive === false ? 'Oculto (Clique para Ativar)' : 'Ativo (Clique para Ocultar)'}>
                                                             {p.isActive === false ? <EyeOff size={18} className="mx-auto" /> : <Eye size={18} className="mx-auto" />}
@@ -13690,8 +13764,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         },
                         { 
                             id: 'whatsapp', 
-                            name: 'WhatsApp API', 
-                            desc: 'Credenciais avançadas (legado). Para novos lojistas, use Conectar oficialmente com a Meta acima.', 
+                            name: 'WhatsApp Oficial (Cloud API)', 
+                            desc: 'Conecte seu WhatsApp Business oficial com o ID do número de telefone e o token de acesso permanente da Meta.', 
                             icon: <FaWhatsapp className="text-green-500" size={40}/>, 
                             fields:[
                                 {key: 'phoneNumberId', label: 'ID do Número de Telefone'}, 
@@ -13723,11 +13797,6 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 </div>
                             </div>
 
-                            <WhatsAppConnectionChoice
-                                storeId={storeId}
-                                metaConnected={Boolean(settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken)}
-                                authenticatedFetch={authenticatedFetch}
-                            />
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                                 {integrationList.map((app) => {
                                     //att    Verifica se esta integração já tem dados salvos no Firebase
@@ -13817,7 +13886,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                 }}
                                                 className={`w-full py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all active:scale-95 ${isConnected ? 'bg-slate-50 text-slate-600 hover:bg-slate-100' : 'bg-blue-600 text-white shadow-lg hover:bg-blue-700'}`}
                                             >
-                                                {isConnected ? '⚙️ Configurar' : '+ Conectar API'}
+                                                {isConnected ? '⚙️ Configurar' : ['ga4', 'gtm', 'gads'].includes(app.id) ? 'Conectar com Google' : '+ Conectar API'}
                                             </button>
                                             )}
                                         </div>
@@ -16017,6 +16086,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 </div>
                             </div>
 
+                            {isGoogleConnect && <GoogleConnectPanel key={storeId + ':' + selectedIntegration.id} storeId={storeId} service={selectedIntegration.id} saved={settings?.integrations?.[selectedIntegration.id]} onComplete={() => setIsIntegrationModalOpen(false)} advanced={googleAdvanced} onAdvanced={() => setGoogleAdvanced(v => !v)} />}
+                            {(!isGoogleConnect || googleAdvanced) && <>
                             {/* --- BOTÃO MÁGICO DE DIRECIONAMENTO (HÍBRIDO) --- */}
                             {selectedIntegration.helpUrl && (
                                 <div className="mb-6">
@@ -16037,7 +16108,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     // Validação Específica para WhatsApp Cloud API (Graph API)
                                     if (selectedIntegration.id === 'whatsapp' && integrationForm.phoneNumberId && integrationForm.apiToken) {
                                         // Bate no endpoint da Meta para validar credenciais antes de salvar
-                                        const verifyUrl = `https://graph.facebook.com/v19.0/${integrationForm.phoneNumberId}`;
+                                        const verifyUrl = `https://graph.facebook.com/v25.0/${integrationForm.phoneNumberId}`;
                                         const verifyRes = await fetch(verifyUrl, {
                                             method: 'GET',
                                             headers: { 'Authorization': `Bearer ${integrationForm.apiToken}` }
@@ -16051,11 +16122,14 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     }
 
                                     // Salva no Firebase Firestore blindando outras integrações ativas
-                                        const currentIntegrations = settings?.integrations || {};
+                                        const fieldsToSave = { ...integrationForm };
+                                        if (selectedIntegration.id === 'whatsapp') {
+                                            delete fieldsToSave.wabaId;
+                                            delete fieldsToSave.whatsappBusinessAccountId;
+                                        }
                                         await setDoc(doc(db, "settings", storeId), {
                                             integrations: {
-                                                ...currentIntegrations,
-                                                [selectedIntegration.id]: integrationForm 
+                                                [selectedIntegration.id]: isGoogleConnect ? { ...fieldsToSave, authMode: 'manual', resourceName: null } : fieldsToSave
                                             }
                                         }, { merge: true });
                                     
@@ -16090,7 +16164,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                 <b>Pegar o ID do Número:</b> Vá em <i>WhatsApp {'>'} Configuração da API</i> e copie o <b>ID do número de telefone</b>. Cole no primeiro campo abaixo.
             </li>
             <li>
-                <b>Gerar Token Permanente (Crítico):</b> Acesse o <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-bold">Gerenciador de Negócios (Usuários do Sistema)</a>, crie um <b>Usuário do Sistema</b>, adicione o App como ativo e gere um novo token marcando a permissão <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_messaging</code>. Copie esse token e cole no segundo campo abaixo.
+                <b>Gerar Token Permanente (Crítico):</b> Acesse o <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-bold">Gerenciador de Negócios (Usuários do Sistema)</a>, crie um <b>Usuário do Sistema</b>, adicione o App como ativo e gere um novo token marcando <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_messaging</code> e <code className="bg-slate-200 text-pink-600 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold">whatsapp_business_management</code>. Copie o token, salve as credenciais e vincule a WABA no catálogo de modelos.
             </li>
         </ol>
     </div>
@@ -16258,7 +16332,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         <div key={field.key} className="space-y-1">
                                             <label className="text-xs font-bold text-slate-500 ml-2">{field.label}</label>
                                             <input 
-                                                type="text" 
+                                                type={field.key === 'apiToken' && selectedIntegration.id === 'whatsapp' ? 'password' : 'text'}
                                                 placeholder={`Cole aqui seu ${field.label}...`}
                                                 className="w-full p-5 bg-slate-50 rounded-2xl font-bold border-none outline-none focus:ring-2 focus:ring-blue-500 transition-all text-slate-700 placeholder-slate-300" 
                                                 value={integrationForm[field.key] || ''} 
@@ -16284,6 +16358,11 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         ) : (
                                             <>
                                                 
+                                                {settings?.integrations?.whatsapp?.phoneNumberId && settings?.integrations?.whatsapp?.apiToken &&
+                                                    String(settings.integrations.whatsapp.phoneNumberId) === String(integrationForm.phoneNumberId) &&
+                                                    settings.integrations.whatsapp.apiToken === integrationForm.apiToken ? (
+                                                    <WhatsAppTemplateCatalog key={storeId} storeId={storeId} />
+                                                ) : <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Salve as credenciais antes de consultar os modelos da sua WABA.</p>}
                                                 {/* 1. GATILHOS E AUTOMAÇÕES */}
                                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mt-6">
                                                     🤖 Gatilhos e Automações
@@ -16308,32 +16387,16 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                         <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoOrderStatus || false} onChange={e => setIntegrationForm({...integrationForm, autoOrderStatus: e.target.checked})} />
                                                     </label>
 
-                                                    {/* Carrinho Abandonado */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><ShoppingCart size={12} className="text-red-500"/> Carrinho Abandonado</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Dispara resgate 1h após inatividade.</p>
+                                                    {storeId === 'csi' ? (
+                                                        <p className="text-xs text-slate-600">As jornadas oficiais de retenção da Santa Isabel são gerenciadas no painel de marketing da loja.</p>
+                                                    ) : <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">Carrinho abandonado, recompra, NPS e notificações VIP: a homologação por loja ainda está pendente. Não são habilitados por estes controles.</p>}
+                                                    {/* Permite desativar configurações legadas existentes sem reativá-las. */}
+                                                    {[['autoAbandonedCart','Carrinho abandonado legado'],['autoNps','Avaliação pós-entrega legada'],['autoLoyalty','Clube VIP legado']].filter(([key]) => integrationForm[key]).map(([key,label]) => (
+                                                        <div key={key} className="flex items-center justify-between gap-2 text-xs text-amber-800">
+                                                            <span>{label} — configuração anterior</span>
+                                                            <button type="button" className="font-bold underline" onClick={() => setIntegrationForm(prev => ({...prev,[key]:false}))}>Desativar</button>
                                                         </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoAbandonedCart || false} onChange={e => setIntegrationForm({...integrationForm, autoAbandonedCart: e.target.checked})} />
-                                                    </label>
-
-                                                    {/* NPS */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><FaStar className="text-yellow-400"/> Avaliação (Pós-Entrega)</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Pede nota ao cliente horas depois.</p>
-                                                        </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoNps || false} onChange={e => setIntegrationForm({...integrationForm, autoNps: e.target.checked})} />
-                                                    </label>
-
-                                                    {/* Clube VIP */}
-                                                    <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
-                                                        <div className="pr-4">
-                                                            <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><Crown size={12} className="text-purple-500"/> Notificação Clube VIP</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Informa pontos ganhos após compra.</p>
-                                                        </div>
-                                                        <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoLoyalty || false} onChange={e => setIntegrationForm({...integrationForm, autoLoyalty: e.target.checked})} />
-                                                    </label>
+                                                    ))}
 
                                                     {/* Mensagem de Ausência */}
                                                     <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
@@ -16425,6 +16488,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     </button>
                                 </div>
                             </form>
+                            </>}
                             
                         </motion.div>
                     </motion.div>
