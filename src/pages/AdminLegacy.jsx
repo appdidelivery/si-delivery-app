@@ -16036,6 +16036,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 {/* --- MOTOR DE 1AUTOMAÇÕES DO WHATSAPP --- */}
                                 {selectedIntegration.id === 'whatsapp' && (
                                     <div className="pt-4 border-t border-slate-100 space-y-4 mt-4 animate-in fade-in slide-in-from-top-2">
+                                        {['lovepicados','xisdale'].includes(storeId)&&<div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900 space-y-2"><p className="font-black text-sm">WhatsApp Multiloja · Love Picados e Xis da Lê</p><p>Estrutura em homologação. A conexão compartilhada ainda não está liberada; preserve o número atual e não duplique o ID ou token nas duas lojas.</p><p>O atendimento irá identificar a loja escolhida ou a mensagem original antes de encaminhar pedidos e conversas.</p></div>}
                                         {(!integrationForm.phoneNumberId || !integrationForm.apiToken) ? (
                                             <div className="bg-orange-50 border border-orange-200 p-4 rounded-2xl flex items-start gap-3">
                                                 <ShieldCheck className="text-orange-500 mt-1 shrink-0" size={20} />

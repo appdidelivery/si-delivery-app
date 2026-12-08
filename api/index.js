@@ -33,6 +33,8 @@ import { buildUnifiedWhatsAppAudience, latestOrderPerPhone, addInboundLead } fro
 import { hasMarketingOptIn, hasEligibleMarketingConsent, normalizeMarketingPhone as normalizeVerifiedMarketingPhone, getLifecycleStage, brazilDayKey, isMarketingOptedOut, reserveMarketingAttempt } from '../lib/whatsappMarketingGuard.js';
 import { handleChangeTeamPassword } from '../server/changeTeamPassword.js';
 import {handleMultiStore} from '../server/multistore.js';
+import {findWhatsAppConnection,resolveSharedInbound} from '../server/whatsappMultistore.js';
+import {signedWebhook} from '../server/whatsappMultistorePolicy.js';
 import { handleLinvixRequest, syncLinvixStore } from '../lib/linvix.js';
 import { handleMetaWhatsAppSignup } from '../server/metaWhatsAppEmbeddedSignup.js';
 import { readStoreTemplates, verifyWabaPhone } from '../server/whatsappTemplateCatalog.js';
@@ -3990,19 +3992,16 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                     for (const change of entry?.changes || []) {
                         const value = change?.value || {};
                         const phoneNumberId = value?.metadata?.phone_number_id;
+                        const waConnection = await findWhatsAppConnection(db,phoneNumberId,process.env.VELO_WHATSAPP_MULTISTORE_ENABLED==='true');
+                        if (waConnection.kind === 'missing' || waConnection.kind === 'blocked') continue;
+                        if (waConnection.kind === 'shared' && !signedWebhook(rawBody,req.headers['x-hub-signature-256'],process.env.META_APP_SECRET)) continue;
 
                         // Receipts oficiais da Meta: sent -> delivered -> read / failed.
                         // Mantém o histórico do painel sincronizado sem depender do retorno inicial do POST.
                         if (Array.isArray(value?.statuses) && value.statuses.length > 0) {
                             let receiptStoreId = null;
 
-                            if (phoneNumberId) {
-                                const receiptSettingsSnap = await db.collection('settings')
-                                    .where('integrations.whatsapp.phoneNumberId', 'in', [String(phoneNumberId), Number(phoneNumberId)])
-                                    .limit(1)
-                                    .get();
-                                if (!receiptSettingsSnap.empty) receiptStoreId = receiptSettingsSnap.docs[0].id;
-                            }
+                            if (waConnection.kind === 'single') receiptStoreId = waConnection.storeId;
 
                             for (const receipt of value.statuses) {
                                 const metaMessageId = receipt?.id;
@@ -4047,6 +4046,8 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
 
                                 const outboundDoc = outboundSnap.docs[0];
                                 const outboundData = outboundDoc.data();
+                                if (waConnection.kind === 'shared' && (!waConnection.stores.includes(outboundData.storeId) || outboundData.direction !== 'outbound')) continue;
+                                if (waConnection.kind === 'single' && outboundData.storeId !== waConnection.storeId) continue;
                                 const rank = { sent: 1, delivered: 2, read: 3 };
                                 const currentStatus = String(outboundData.deliveryStatus || '').toLowerCase();
 
@@ -4073,8 +4074,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                             }
                         }
 
-                        if (value?.messages && value.messages[0]) {
-                            const message = value.messages[0];
+                        for (const message of (Array.isArray(value?.messages) ? value.messages : [])) {
                             const senderProfileName = value.contacts?.[0]?.profile?.name || '';
                             let messageText = '';
                             let interactivePayload = '';
@@ -4097,6 +4097,11 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                 interactivePayload = message.button.payload;
                             }
 
+                            const routing = await resolveSharedInbound({db,admin,connection:waConnection,phoneNumberId,message,text:messageText,payload:interactivePayload,raw:rawBody,signature:req.headers['x-hub-signature-256'],secret:process.env.META_APP_SECRET});
+                            if (routing.kind !== 'route') continue;
+                            const routedSettings = waConnection.docs.find(doc=>doc.id===routing.storeId);
+                            if (!routedSettings) continue;
+                            if (routing.menu) { messageText='cardápio'; interactivePayload='btn_menu'; }
                             // 🚀 MÓDULO DE AUTOVERIFICAÇÃO DE MISSÃO (CASHBACK AUTOMÁTICO)
                             if (interactivePayload === 'btn_mission_google_done') {
                                 try {
@@ -4104,7 +4109,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                     if (senderPhone.startsWith('55')) senderPhone = senderPhone.substring(2);
                                     
                                     // 1. Acha a loja correspondente ao número que recebeu
-                                    const setSnap = await db.collection('settings').where('integrations.whatsapp.phoneNumberId', 'in', [String(phoneNumberId), Number(phoneNumberId)]).limit(1).get();
+                                    const setSnap = {empty:false,docs:[routedSettings]};
                                     if (!setSnap.empty) {
                                         const foundStoreId = setSnap.docs[0].id;
                                         const walletRef = db.collection("wallets").doc(`${foundStoreId}_${senderPhone}`);
@@ -4144,9 +4149,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                     // 1. Busca Segura em Tempo Real (Evita morte de cache quando o lojista troca de Token)
                                     let waSettings = {}; 
 
-                                    let settingsSnap = await db.collection('settings')
-                                        .where('integrations.whatsapp.phoneNumberId', 'in', [String(phoneNumberId), Number(phoneNumberId)])
-                                        .limit(1).get();
+                                    const settingsSnap = {empty:false,docs:[routedSettings]};
                                     
                                     if (!settingsSnap.empty) {
                                         const storeData = settingsSnap.docs[0].data();
@@ -5607,10 +5610,11 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                                             });
 
                                             if (metaRes.ok) {
+                                                const sentMetaData = await metaRes.json().catch(()=>({}));
                                                 const batch = db.batch();
                                                 batch.set(db.collection('whatsapp_inbound').doc(), {
                                                     storeId: storeId, phoneNumberId: phoneNumberId, from: message.from, to: message.from, phone: message.from, 
-                                                    text: realBotText, receivedAt: admin.firestore.FieldValue.serverTimestamp(), status: 'read', direction: 'outbound'
+                                                    text: realBotText, metaMessageId: sentMetaData.messages?.[0]?.id || null, receivedAt: admin.firestore.FieldValue.serverTimestamp(), status: 'read', direction: 'outbound'
                                                 });
                                                 if (triggerInternalAlert) {
                                                     batch.set(db.collection('whatsapp_inbound').doc(), {
