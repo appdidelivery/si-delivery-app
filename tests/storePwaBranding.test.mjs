@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { storeLogoUrl, VELO_DEFAULT_ICON, storeInstallTheme } from '../src/utils/storeBranding.js';
 const luisaOrigin = 'https://acailuisa.velodelivery.com.br';
 const csiOrigin = 'https://www.convenienciasantaisabel.com.br';
@@ -26,7 +27,9 @@ test('vitrine e checkout oferecem instalação sem substituir o manifesto por bl
   assert.match(html,/href="\/manifest.json"/);
   assert.doesNotMatch(home,/URL\.createObjectURL\(blob\).*manifest/is);
   assert.match(install,/beforeinstallprompt/);
-  assert.match(install,/appinstalled/);
+  assert.match(html,/appinstalled/);
+  assert.equal(existsSync(new URL('../public/manifest.json',import.meta.url)),false);
+  assert.match(vite,/navigateFallback:\s*null/);
   assert.match(install,/Adicionar à Tela de Início/);
 });
 
@@ -59,4 +62,27 @@ test('card premium recebe somente perfil da loja carregada nas duas posições',
   assert.match(card,/storeLogoUrl\(storeProfile, storeId/);
   assert.match(card,/linear-gradient/);
   assert.match(card,/Instalar aplicativo/);
+});
+
+
+test('captura precoce do prompt e atualização das duas posições da vitrine', () => {
+  const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const script = html.match(/<script id="velo-pwa-install-bootstrap">([\s\S]*?)<\/script>/)[1];
+  const window = new EventTarget();
+  let changes = 0;
+  window.addEventListener('velo-pwa-install-change', () => changes++);
+  runInNewContext(script,{window,Event});
+  const event = new Event('beforeinstallprompt',{cancelable:true});
+  window.dispatchEvent(event);
+  assert.equal(event.defaultPrevented,true);
+  assert.equal(window.__veloPwaInstall.prompt,event);
+  assert.equal(changes,1);
+  window.dispatchEvent(new Event('appinstalled'));
+  assert.equal(window.__veloPwaInstall.prompt,null);
+  assert.equal(window.__veloPwaInstall.installed,true);
+  assert.equal(changes,2);
+  const card = readFileSync(new URL('../src/components/StoreInstallButton.jsx',import.meta.url),'utf8');
+  assert.match(card,/await event\.prompt\(\)/);
+  assert.match(card,/!ready && !busy/);
+  assert.doesNotMatch(card,/No menu do navegador/);
 });

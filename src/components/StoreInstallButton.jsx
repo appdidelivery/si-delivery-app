@@ -2,59 +2,64 @@ import React, { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { storeInstallTheme, storeLogoUrl, VELO_DEFAULT_ICON } from '../utils/storeBranding';
 
-// Listen before the storefront mounts (authentication can delay rendering).
-let pendingInstall = null;
-const listeners = new Set();
-const notify = () => listeners.forEach(fn => fn());
-const standalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeinstallprompt', event => {
-    event.preventDefault();
-    pendingInstall = event;
-    notify();
-  });
-  window.addEventListener('appinstalled', () => {
-    pendingInstall = null;
-    notify();
-  });
-}
+// The beforeinstallprompt listener lives in index.html, before React loads.
+const installState = () => window.__veloPwaInstall;
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true || installState()?.installed === true;
+const canPrompt = () => Boolean(installState()?.prompt);
 
 export default function StoreInstallButton({ storeName, storeProfile = {}, storeId, compact = false }) {
   const theme = storeInstallTheme({ ...storeProfile, name: storeName || storeProfile.name });
   const logo = storeLogoUrl(storeProfile, storeId, window.location.origin);
   const [installed, setInstalled] = useState(() => standalone());
+  const [ready, setReady] = useState(canPrompt);
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const update = () => setInstalled(standalone());
-    const onInstalled = () => { setInstalled(true); setHelp(false); };
+    const update = () => {
+      setInstalled(standalone());
+      setReady(canPrompt());
+      if (standalone()) setHelp(false);
+    };
     const media = window.matchMedia('(display-mode: standalone)');
-    listeners.add(update);
-    window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('velo-pwa-install-change', update);
     media.addEventListener?.('change', update);
     update();
     return () => {
-      listeners.delete(update);
-      window.removeEventListener('appinstalled', onInstalled);
+      window.removeEventListener('velo-pwa-install-change', update);
       media.removeEventListener?.('change', update);
     };
   }, []);
-  if (installed) return null;
+  const ios = /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const embedded = /Instagram|FBAN|FBAV|WhatsApp/i.test(navigator.userAgent);
+  // Never promise one-tap installation when the browser has not offered a prompt.
+  if (installed || (!ready && !busy && !(ios && !embedded))) return null;
   const install = async () => {
     if (busy) return;
-    if (!pendingInstall) { setHelp(v => !v); return; }
-    const event = pendingInstall;
-    pendingInstall = null;
+    const state = installState();
+    const event = state?.prompt;
+    if (!event) {
+      if (ios && !embedded) setHelp(v => !v);
+      else setReady(false);
+      return;
+    }
+    state.prompt = null;
     setBusy(true);
+    setHelp(false);
     try {
       await event.prompt();
       const choice = await event.userChoice;
-      if (choice?.outcome === 'accepted') setHelp(false);
-    } catch { setHelp(true); }
-    finally { setBusy(false); notify(); }
+      if (choice?.outcome === 'accepted') {
+        state.installed = true;
+        setInstalled(true);
+      }
+    } catch {
+      // The prompt is single-use; wait for a fresh browser event.
+    } finally {
+      setReady(canPrompt());
+      setBusy(false);
+      window.dispatchEvent(new Event('velo-pwa-install-change'));
+    }
   };
-  const ios = /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const embedded = /Instagram|FBAN|FBAV|WhatsApp/i.test(navigator.userAgent);
   return <div className={compact ? 'w-full mb-3' : 'mx-4 mt-3 mb-1'}>
     <section aria-label="Aplicativo da loja" className={`relative overflow-hidden rounded-2xl text-white shadow-sm ${compact ? 'p-3' : 'p-3.5'}`}
       style={{ background: `linear-gradient(120deg, ${theme.base}, ${theme.end})` }}>
@@ -70,13 +75,13 @@ export default function StoreInstallButton({ storeName, storeProfile = {}, store
       </div>
       <button type="button" onClick={install} disabled={busy} aria-expanded={help}
         className="relative w-full flex items-center justify-center gap-2 rounded-xl bg-white px-3 py-2.5 text-xs font-extrabold shadow-sm active:scale-[0.98] transition-transform disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" style={{color:theme.base}}>
-        <Download size={17} aria-hidden="true"/> {busy ? 'Abrindo instalação...' : 'Instalar aplicativo'}
+        <Download size={17} aria-hidden="true"/> {busy ? 'Abrindo instalação...' : ready ? 'Instalar aplicativo' : 'Adicionar à tela inicial'}
       </button>
     </section>
     {help && <div role="status" className="relative rounded-xl border border-slate-200 bg-white mt-2 p-3 pr-9 text-xs text-slate-600">
       <button type="button" aria-label="Fechar instruções" onClick={() => setHelp(false)} className="absolute top-2 right-2"><X size={16}/></button>
       <strong className="block mb-1">Adicionar {storeName || 'a loja'} à tela inicial</strong>
-      {embedded ? 'Abra esta loja no Safari ou Chrome do seu celular e siga a opção de instalação do navegador.' : ios ? 'No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início.' : 'No menu do navegador, procure Instalar aplicativo ou Adicionar à tela inicial. Se essa opção não estiver disponível, abra a loja no Chrome ou Edge atualizado.'}
+      No Safari, toque em Compartilhar e em Adicionar à Tela de Início.
     </div>}
   </div>;
 }

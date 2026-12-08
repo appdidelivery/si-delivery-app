@@ -30,7 +30,8 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        navigateFallbackDenylist: [/^\/admin/, /^\/admin-saas/, /^\/login/, /^\/api\//],
+        // No HTML is precached, so Workbox must not register a precached navigation fallback.
+        navigateFallback: null,
         maximumFileSizeToCacheInBytes: 5000000
       }
     })
