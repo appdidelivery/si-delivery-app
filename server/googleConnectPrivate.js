@@ -27,12 +27,12 @@ export async function readGooglePrivate(path) {
   if(typeof data?.payload!=='string')throw Error('Invalid encrypted Google object');
   return data.payload;
 }
-export async function createGooglePrivate(path,payload,{temporary=false}={}) {
+export async function createGooglePrivate(path,payload,{temporary=false,overwrite=false}={}) {
   const {token,storeId}=config();
   const body=JSON.stringify({payload});
   const headers={Authorization:'Bearer '+token,'x-vercel-blob-store-id':storeId,'x-api-version':'13',
     'x-vercel-blob-access':'private','x-content-type':'application/json','x-add-random-suffix':'0',
-    'x-allow-overwrite':'0','x-cache-control-max-age':'60','Content-Type':'application/json',
+    'x-allow-overwrite':overwrite?'1':'0','x-cache-control-max-age':'60','Content-Type':'application/json',
     'x-api-blob-request-id':crypto.randomUUID(),'x-api-blob-request-attempt':'0','x-content-length':String(Buffer.byteLength(body))};
   if(temporary)headers['x-ttl-days']='1';
   const r=await fetch('https://vercel.com/api/blob/?'+new URLSearchParams({pathname:pathFor(path)}),{

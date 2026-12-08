@@ -1,4 +1,5 @@
 import admin from 'firebase-admin';
+import {gmbRole,requireGmbSuperadmin,getGmbRecord,saveGmbRecord,gmbToken,listGmbLocations,beginGmbOAuth,normalizeGmbLocation} from '../server/gmbIsolation.js';
 import { GoogleAuth } from 'google-auth-library';
 import { fetchGeminiWithRetry } from '../lib/gemini.js';
 
@@ -14,101 +15,7 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
-const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
-
-// Função utilitária para verificar e renovar o token do Google automaticamente
-async function getValidGmbTokenAndIds(storeId) {
-    const docRef = db.collection('settings').doc(storeId);
-    const docSnap = await docRef.get();
-    const data = docSnap.exists ? docSnap.data()?.integrations?.google_my_business : null;
-
-    if (!data || !data.accessToken) {
-        throw new Error("A loja não possui uma conta do Google Meu Negócio conectada.");
-    }
-
-    const connectedAtMs = data.connectedAt?.toMillis ? data.connectedAt.toMillis() : Date.now();
-    const isExpired = (Date.now() - connectedAtMs) > 3500000; // Aproximadamente 58 minutos
-
-    // Renova o token se estiver expirado e houver um refresh token salvo
-    if (isExpired && data.refreshToken) {
-        try {
-            const tokenParams = new URLSearchParams({
-                client_id: GOOGLE_CLIENT_ID,
-                client_secret: GOOGLE_CLIENT_SECRET,
-                refresh_token: data.refreshToken,
-                grant_type: 'refresh_token'
-            });
-
-            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: tokenParams
-            });
-
-            const tokenData = await tokenRes.json();
-            if (!tokenRes.ok) throw new Error(tokenData.error_description || "Erro ao tentar atualizar o token do Google.");
-
-            const newAccessToken = tokenData.access_token;
-
-            await docRef.set({
-                integrations: { 
-                    google_my_business: { 
-                        accessToken: newAccessToken, 
-                        connectedAt: admin.firestore.FieldValue.serverTimestamp() 
-                    } 
-                }
-            }, { merge: true });
-
-            return { accessToken: newAccessToken, locationId: data.locationId, accountId: data.accountId };
-        } catch (error) {
-            throw new Error("O Token do Google expirou e não pôde ser renovado. Desconecte e conecte novamente na aba Integrações.");
-        }
-    }
-    return { accessToken: data.accessToken, locationId: data.locationId, accountId: data.accountId };
-}
-
-// Restringe a descoberta e alteração do vínculo a administradores e proprietários.
-async function canManageStore(user, storeId) {
-    if (user.admin === true || user.superAdmin === true) return true;
-    const email = String(user.email || '').trim().toLowerCase();
-    if (user.email_verified && ['appdedelivery@gmail.com','appdidelivery@gmail.com','projetosdiego.l@gmail.com'].includes(email)) return true;
-    const [profile, store] = await Promise.all([db.collection('users').doc(user.uid).get(), db.collection('stores').doc(storeId).get()]);
-    const owner = store.data() || {};
-    return owner.ownerUid === user.uid || Boolean(user.email_verified && email && email === String(owner.ownerEmail || owner.email || '').trim().toLowerCase()) || (profile.data()?.storeId === storeId && ['admin','owner'].includes(profile.data()?.role));
-}
-
-async function googlePages(url, key, token) {
-    const results = [];
-    const seen = new Set();
-    let next;
-    do {
-        const pageUrl = new URL(url);
-        if (next) pageUrl.searchParams.set('pageToken', next);
-        const response = await fetch(pageUrl, {headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(10000)});
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error?.message || 'Não foi possível consultar os estabelecimentos no Google.');
-        results.push(...(data[key] || []));
-        next = data.nextPageToken;
-        if (next && seen.has(next)) throw new Error('Paginação inválida do Google.');
-        if (next) seen.add(next);
-    } while (next);
-    return results;
-}
-
-async function listBusinessLocations(token) {
-    const accounts = await googlePages('https://mybusinessaccountmanagement.googleapis.com/v1/accounts?pageSize=20', 'accounts', token);
-    const locations = [];
-    for (const account of accounts) {
-        if (!/^accounts\/\d+$/.test(account.name || '')) continue;
-        const rows = await googlePages('https://mybusinessbusinessinformation.googleapis.com/v1/' + account.name + '/locations?readMask=name,title,storefrontAddress&pageSize=100', 'locations', token);
-        for (const item of rows) {
-            if (!/^locations\/\d+$/.test(item.name || '')) continue;
-            locations.push({accountId: account.name.split('/')[1], locationId: item.name.split('/')[1], title: item.title || item.name, address: [...(item.storefrontAddress?.addressLines || []), item.storefrontAddress?.locality, item.storefrontAddress?.administrativeArea].filter(Boolean).join(', ')});
-        }
-    }
-    return locations;
-}
+// All Google credentials and the authoritative binding are server-only.
 
 // Handler Principal (Roteador da API)
 export default async function handler(req, res) {
@@ -149,50 +56,40 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: 'O parâmetro storeId é obrigatório.' });
         }
 
-        if (!/^[A-Za-z0-9_-]+$/.test(storeId) || !(await canManageStore(user, storeId))) {
-            return res.status(403).json({success:false,error:'Usuário sem acesso administrativo a esta loja.'});
-        }
+        const role = await gmbRole(db,user,storeId);
         res.setHeader('Cache-Control','private, no-store');
 
-        // 1. CHECAGEM DE STATUS RÁPIDA (Não consome chamadas pesadas da API)
-        if (action === 'checkStatus') {
-            const docSnap = await db.collection('settings').doc(storeId).get();
-            const gmbData = docSnap.exists ? docSnap.data()?.integrations?.google_my_business : null;
-            return res.status(200).json({ authorized: !!gmbData?.accessToken, connected: !!(gmbData?.accessToken && gmbData?.locationId), locationId: gmbData?.locationId || null, accountId: gmbData?.accountId || null, locationTitle: gmbData?.locationTitle || null });
+        if (['listLocations','selectLocation','disconnect'].includes(action)) requireGmbSuperadmin(role);
+        if (action === 'beginOAuth') {
+            if(req.method!=='POST')return res.status(405).end();
+            return res.status(200).json({success:true,url:await beginGmbOAuth(db,user,storeId)});
         }
-
-        // Para todas as outras requisições, validamos e extraímos o token
-        const { accessToken, locationId, accountId } = await getValidGmbTokenAndIds(storeId);
-
-        if (action === 'listLocations') {
-            if (req.method !== 'GET') return res.status(405).end();
-            return res.status(200).json({success:true, locations: await listBusinessLocations(accessToken)});
+        const record=await getGmbRecord(db,storeId,role);
+        const active=record.active;
+        if(action==='checkStatus')return res.status(200).json({authorized:Boolean(active||record.pending),connected:Boolean(active?.locationId),locationTitle:active?.locationTitle||null,canManageLocations:role==='superadmin',pendingApproval:Boolean(record.pending||record.legacy)});
+        if(action==='disconnect'){
+            if(req.method!=='POST')return res.status(405).end();
+            await saveGmbRecord(db,storeId,{active:null,pending:null});
+            return res.status(200).json({success:true});
         }
-        if (action === 'selectLocation') {
-            if (req.method !== 'POST') return res.status(405).end();
-            const locations = await listBusinessLocations(accessToken);
-            const selected = locations.find(item => item.accountId === String(params.accountId) && item.locationId === String(params.locationId));
-            if (!selected) return res.status(400).json({success:false,error:'Estabelecimento não disponível na conta Google autorizada.'});
-            await db.collection('settings').doc(storeId).update({
-                'integrations.google_my_business.accountId': selected.accountId,
-                'integrations.google_my_business.locationId': selected.locationId,
-                'integrations.google_my_business.locationTitle': selected.title
-            });
-            return res.status(200).json({success:true, location:selected});
+        if(action==='listLocations'||action==='selectLocation'){
+            const source=record.pending||active;
+            const locations=await listGmbLocations(await gmbToken(source));
+            if(action==='listLocations'){
+                if(req.method!=='GET')return res.status(405).end();
+                return res.status(200).json({success:true,locations});
+            }
+            if(req.method!=='POST')return res.status(405).end();
+            const selected=locations.find(x=>x.accountId===String(params.accountId)&&x.locationId===String(params.locationId));
+            if(!selected)return res.status(400).json({success:false,error:'Estabelecimento indisponível.'});
+            await saveGmbRecord(db,storeId,{active:{...source,accountId:selected.accountId,locationId:selected.locationId,locationTitle:selected.title},pending:null});
+            return res.status(200).json({success:true,location:selected});
         }
-        
-        if (!locationId) {
-            return res.status(400).json({ success: false, error: "O ID do Local não foi configurado na aba de integrações." });
-        }
-
-        // 🚀 CORREÇÃO CRÍTICA MESTRA: Blindagem do Location ID contra colagens erradas
-        let rawLoc = locationId || '';
-        if (rawLoc.includes('locations/')) {
-            rawLoc = rawLoc.split('locations/')[1]; 
-        }
-        const cleanLocationId = rawLoc.replace('accounts/-/', '').trim();
-        const locationName = `locations/${cleanLocationId}`;
-        const accountLocationName = `accounts/${/^\d+$/.test(accountId || '') ? accountId : '-'}/locations/${cleanLocationId}`;
+        const cleanLocationId=normalizeGmbLocation(active?.locationId);
+        if(!cleanLocationId||!/^\d+$/.test(String(active?.accountId||'')))return res.status(409).json({success:false,error:'Vínculo Google pendente de validação pela Velo.'});
+        const accessToken=await gmbToken(active);
+        const locationName='locations/'+cleanLocationId;
+        const accountLocationName='accounts/'+active.accountId+'/locations/'+cleanLocationId;
 
         // ==========================================
         // ESCOPOS DA INTEGRAÇÃO
@@ -312,6 +209,7 @@ export default async function handler(req, res) {
         // 6. AVALIAÇÕES: Responder (PUT)
         if (action === 'handleReviews') {
             const { reviewId, replyText } = params;
+            if(typeof reviewId!=='string'||!/^[A-Za-z0-9_-]+$/.test(reviewId))return res.status(400).json({success:false,error:'Avaliação inválida.'});
             const apiRes = await fetch(`https://mybusiness.googleapis.com/v4/${accountLocationName}/reviews/${reviewId}/reply`, {
                 method: 'PUT',
                 headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -547,6 +445,6 @@ Regras Absolutas:
 
     } catch (error) {
         console.error("Erro na API do Google Meu Negócio:", error.message);
-        return res.status(500).json({ success: false, error: error.message });
+        return res.status(error.statusCode||500).json({ success: false, error: error.statusCode ? error.message : 'Falha ao consultar Google Meu Negócio.' });
     }
 }
