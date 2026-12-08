@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {canSendCatalogTemplate,validCatalogVariables,renderCatalogBody,catalogChatKey} from '../lib/whatsappCatalogPolicy.js';
 import { normalizeMetaTemplate, readStoreTemplates, verifyWabaPhone } from '../server/whatsappTemplateCatalog.js';
 
 const wa = {wabaId:'123456789', phoneNumberId:'987654321', apiToken:'test-only'};
@@ -67,4 +68,29 @@ test('catálogo e seletores usam a loja autenticada e não listas fixas',()=>{
   assert.doesNotMatch(ui,/<option value="velo_/);
   assert.doesNotMatch(ui,/Função de importação em lote será ativada em breve/);
   assert.match(admin,/<WhatsAppTemplateCatalog key=\{storeId\} storeId=\{storeId\}/);
+});
+
+test('variáveis posicionais reais de cada loja, sem nomes fixos; inválidos bloqueados',()=>{
+ const tpl=normalizeMetaTemplate(template('pedido_luisa','UTILITY','APPROVED',[{type:'BODY',text:'Oi {{1}}, pedido {{2}}.'}]));
+ assert.equal(canSendCatalogTemplate(tpl,'UTILITY','acailuisa'),true);
+ assert.equal(validCatalogVariables(tpl,['Ana','123']),true);
+ assert.equal(renderCatalogBody(tpl,['Ana','123']),'Oi Ana, pedido 123.');
+ for(const vars of [[],['Ana'],['Ana',''],['Ana','123\n456'],[1,'123']])assert.equal(validCatalogVariables(tpl,vars),false);
+ assert.equal(canSendCatalogTemplate({...tpl,status:'PENDING'},'UTILITY','acailuisa'),false);
+ assert.equal(canSendCatalogTemplate({...tpl,category:'MARKETING'},'UTILITY','acailuisa'),false);
+ assert.equal(normalizeMetaTemplate(template('gap','UTILITY','APPROVED',[{type:'BODY',text:'{{2}}'}])).unsupported,true);
+ assert.equal(normalizeMetaTemplate(template('named','UTILITY','APPROVED',[{type:'BODY',text:'{{nome}}'}])).unsupported,true);
+ assert.equal(canSendCatalogTemplate({...tpl,name:'velo_momentos_bebidas',category:'MARKETING',bodyVariableCount:1},'MARKETING','acailuisa'),false);
+ assert.equal(catalogChatKey('5551991234567'),'51991234567');
+});
+test('envio individual valida catálogo e não usa failover; botão direto e atualização de status',()=>{
+ const api=readFileSync(new URL('../api/index.js',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../src/components/AdminChat.jsx',import.meta.url),'utf8');
+ const catalog=readFileSync(new URL('../src/components/WhatsAppTemplateCatalog.jsx',import.meta.url),'utf8');
+ assert.match(api,/\['broadcast', 'broadcast_reactivation', 'send_catalog_template', 'send_template'\]/);
+ assert.match(api,/validCatalogVariables\(selected,vars\)/);
+ assert.match(api,/sendMessageToMeta\(safePhone, templateName, 'pt_BR', templateVariables, \{ allowFailover: false \}\)/);
+ assert.match(ui,/openUtilityModel\(activeChat\)/);
+ assert.match(ui,/variables: utilityVariables/);
+ assert.match(catalog,/setInterval/);
 });

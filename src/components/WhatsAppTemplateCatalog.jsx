@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { authenticatedFetch } from '../utils/apiAuth';
+import { canSendCatalogTemplate, renderCatalogBody } from '../../lib/whatsappCatalogPolicy.js';
+export { canSendCatalogTemplate } from '../../lib/whatsappCatalogPolicy.js';
 
 const empty = { storeId: null, templates: [], needsWaba: false, wabaId: '', error: '', loading: true };
 export function useWhatsAppTemplates(storeId, active = true) {
@@ -23,18 +25,26 @@ export function useWhatsAppTemplates(storeId, active = true) {
   }, [storeId, active]);
   useEffect(() => {
     refresh();
-    return () => { generation.current++; };
+    if(!active)return;
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')refresh();},60000);
+    return () => { window.clearInterval(timer); generation.current++; };
   }, [refresh]);
-  return { ...(catalog.storeId === storeId ? catalog : empty), refresh };
+  return { ...(active && catalog.storeId === storeId ? catalog : empty), refresh };
 }
 
-export function canSendCatalogTemplate(t, category, storeId) {
-  if (!t || t.category !== category || t.status !== 'APPROVED' || t.language !== 'pt_BR' || t.unsupported) return false;
-  if (t.staticSend) return true;
-  return category === 'MARKETING' && (
-    (storeId === 'csi' && t.name === 'velo_momentos_bebidas' && t.bodyVariableCount === 1) ||
-    (t.name === 'velo_lancamento_dinamico' && t.bodyVariableCount === 2)
-  );
+export function CatalogVariableFields({ template, values, onChange, disabled=false, special=false }) {
+  if (!template) return null;
+  return <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+    {template.bodyVariableCount>0 && !special && Array.from({length:template.bodyVariableCount},(_,i)=>
+      <label key={i} className="block text-xs font-bold">Variável {i+1}
+        <input aria-label={'Variável '+(i+1)} value={values[i]||''} maxLength={1024} disabled={disabled}
+          onChange={e=>onChange(Array.from({length:template.bodyVariableCount},(_,j)=>j===i?e.target.value:values[j]||''))}
+          placeholder={'Preencha {{'+(i+1)+'}}'} className="block w-full p-2 rounded-lg border bg-white mt-1 text-sm font-normal"/>
+      </label>)}
+    <p className="text-xs font-bold">Prévia do modelo · {template.category==='UTILITY'?'Utilidade':'Marketing'}</p>
+    <p className="text-sm whitespace-pre-wrap break-words">{renderCatalogBody(template,values)}</p>
+    <p className="text-xs text-slate-500">Envios podem gerar cobranças da Meta. O preço depende da categoria e do país do destinatário.</p>
+  </div>;
 }
 
 const statusNames = { APPROVED:'Aprovado', PENDING:'Em análise', REJECTED:'Rejeitado', PAUSED:'Pausado', DISABLED:'Desativado', IN_APPEAL:'Em recurso', PENDING_DELETION:'Exclusão pendente', DELETED:'Excluído', LIMIT_EXCEEDED:'Limite excedido', ARCHIVED:'Arquivado' };
@@ -81,10 +91,11 @@ export function WhatsAppCatalogStatus({ storeId, catalog, showList = false }) {
       </div>
       {linkError && <p role="alert" className="text-red-700">{linkError}</p>}
     </> : <>
-      <p>WABA {catalog.wabaId} · {catalog.templates.length} modelos · {catalog.templates.filter(t=>t.status==='APPROVED').length} aprovados</p>
+      <p>WABA {catalog.wabaId} · {catalog.templates.length} modelos · {catalog.templates.filter(t=>t.status==='APPROVED').length} aprovados · atualização a cada minuto</p>
       {showList && <div className="space-y-2 max-h-56 overflow-y-auto">
         {catalog.templates.map(t => <div key={t.id} className="rounded bg-white border border-slate-200 p-2 break-all">
           <strong>{t.name}</strong><p>{categoryNames[t.category] || t.category} · {t.language} · {templateStatusLabel(t)}</p>
+          {t.bodyText && <p className="whitespace-pre-wrap mt-1">{t.bodyText}</p>}
           {t.status==='APPROVED' && !canSendCatalogTemplate(t,t.category,storeId) && <p className="text-amber-700">Formato ou idioma ainda não suportado para envio pelo painel.</p>}
         </div>)}
         {!catalog.templates.length && <p>Nenhum modelo retornado pela Meta.</p>}

@@ -5,8 +5,9 @@ import { useStore } from '../context/StoreContext';
 import { Search, MoreVertical, Paperclip, Mic, Send, User, CheckCheck, Reply, X, Square, Image as ImageIcon, Trash2, Edit3, Save, Info, Phone, ArrowLeft, Store, Loader2, Plus, Bell, BellOff, Megaphone, Package, ShoppingCart, MapPin, Ban, DownloadCloud, BarChart3, Trophy } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { authenticatedFetch } from '../utils/apiAuth';
-import { useWhatsAppTemplates, WhatsAppCatalogStatus, canSendCatalogTemplate, templateOptionLabel } from './WhatsAppTemplateCatalog';
-import { resolveWhatsAppChatRecipient, matchesWhatsAppChatSearch } from '../../lib/whatsappReplyRecipient.js';
+import { useWhatsAppTemplates, WhatsAppCatalogStatus, canSendCatalogTemplate, templateOptionLabel, CatalogVariableFields } from './WhatsAppTemplateCatalog';
+import { validCatalogVariables, catalogChatKey } from '../../lib/whatsappCatalogPolicy.js';
+import { resolveWhatsAppChatRecipient, matchesWhatsAppChatSearch, normalizeWhatsAppReplyRecipient } from '../../lib/whatsappReplyRecipient.js';
 import { getStorePublicOrigin } from '../utils/domainHelper';
 import { MAX_CHAT_PRODUCTS, buildChatProductShare, formatChatProductPrice, chatProductImageUrl, matchesChatProductSearch, isChatCatalogProductVisible } from '../lib/chatProductShare.js';
 
@@ -219,6 +220,10 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     const [showNewChatModal, setShowNewChatModal] = useState(false);
     const [newChatPhone, setNewChatPhone] = useState('');
     const [selectedTemplate, setSelectedTemplate] = useState('');
+    const [utilityVariables,setUtilityVariables]=useState([]);
+    const [templateChat,setTemplateChat]=useState(null);
+    const templateSendLock=useRef(false);
+    const [marketingVariables,setMarketingVariables]=useState([]);
     const [isSendingTemplate, setIsSendingTemplate] = useState(false);
 
     const [showBroadcastModal, setShowBroadcastModal] = useState(false);
@@ -228,10 +233,13 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     const marketingTemplates = templateCatalog.templates.filter(t => t.category === 'MARKETING');
     const selectedUtility = utilityTemplates.find(t => t.name === selectedTemplate && t.language === 'pt_BR');
     const selectedMarketing = marketingTemplates.find(t => t.name === broadcastTemplate && t.language === 'pt_BR');
-    const utilityReady = !templateCatalog.loading && canSendCatalogTemplate(selectedUtility, 'UTILITY', storeId);
+    const utilityReady = !templateCatalog.loading && canSendCatalogTemplate(selectedUtility, 'UTILITY', storeId) && validCatalogVariables(selectedUtility,utilityVariables);
     const marketingReady = !templateCatalog.loading && canSendCatalogTemplate(selectedMarketing, 'MARKETING', storeId);
     const useOccasion = marketingReady && broadcastTemplate === 'velo_momentos_bebidas' && selectedMarketing.bodyVariableCount === 1;
     const useProduct = marketingReady && broadcastTemplate === 'velo_lancamento_dinamico' && selectedMarketing.bodyVariableCount === 2;
+    const marketingValuesReady = marketingReady && (useOccasion || useProduct || validCatalogVariables(selectedMarketing,marketingVariables));
+    useEffect(()=>{setSelectedTemplate('');setUtilityVariables([]);setTemplateChat(null);setNewChatPhone('');setBroadcastTemplate('');setMarketingVariables([]);setBroadcastSelectedProduct('');setBasePreview(null);setReactivationPreview(null);setShowNewChatModal(false);setShowBroadcastModal(false);},[storeId]);
+    const openUtilityModel=(phone=null)=>{setTemplateChat(phone);setNewChatPhone(phone ? (resolveWhatsAppChatRecipient(chats[phone]?.msgs)||'') : '');setSelectedTemplate('');setUtilityVariables([]);setShowNewChatModal(true);};
     const [isBroadcasting, setIsBroadcasting] = useState(false);
     const [broadcastSelectedProduct, setBroadcastSelectedProduct] = useState('');
     const [broadcastAudienceMode, setBroadcastAudienceMode] = useState('reactivation');
@@ -354,14 +362,14 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     };
 
     const handleBroadcastAllAuthorized = async () => {
-        if (!storeId || !marketingReady || !basePreview?.sendableNow || isBroadcasting) return;
+        if (!storeId || !marketingValuesReady || !basePreview?.sendableNow || isBroadcasting) return;
         const estimatedCount = Number(basePreview.eligibleCount || 0);
         if (!window.confirm(
             `Enviar o template "${broadcastTemplate}" automaticamente a TODOS os ${estimatedCount} contatos autorizados da base geral?\\n\\n` +
             'A plataforma processará grupos técnicos sucessivos, registrará falhas e respeitará os limites da Meta. ' +
             'O envio pode gerar cobranças na Meta. Mantenha o painel aberto durante o processamento.'
         )) return;
-        let variablesToSend = [];
+        let variablesToSend = marketingVariables;
         if (useOccasion) variablesToSend = [broadcastOccasion];
         if (useProduct) {
             if (!broadcastSelectedProduct) return alert('Selecione o produto antes de enviar.');
@@ -1550,7 +1558,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                     </button>}
 
                     <button 
-                        onClick={() => setShowNewChatModal(true)}
+                        onClick={() => openUtilityModel()}
                         className="bg-[#008069] text-white p-2 rounded-lg hover:bg-[#016d5a] transition-colors shadow-sm"
                         title="Iniciar Nova Conversa"
                     >
@@ -1566,7 +1574,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                 <button onClick={() => setShowNewChatModal(false)} className="hover:bg-white/20 p-2 rounded-full transition-colors">
                                     <ArrowLeft size={20} />
                                 </button>
-                                <h2 className="text-lg font-bold">Nova Conversa</h2>
+                                <h2 className="text-lg font-bold">{templateChat ? 'Enviar modelo ao contato' : 'Nova Conversa'}</h2>
                             </div>
                             <div className="p-6 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
                                 {/* BLINDAGEM VELO: Aviso Educativo sobre Regra da Meta */}
@@ -1583,6 +1591,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                     type="tel" 
                                     placeholder="Apenas números (DDD + Tel sem espaços)"
                                     value={newChatPhone}
+                                    readOnly={Boolean(templateChat)}
                                     onChange={(e) => setNewChatPhone(e.target.value.replace(/\D/g, ''))}
                                     className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-[#008069] text-gray-800 font-bold"
                                 />
@@ -1592,24 +1601,30 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                     <p className="text-sm text-gray-500 font-medium my-2">Selecione um modelo de utilidade da sua loja:</p>
                                     <select 
                                         value={selectedTemplate}
-                                        onChange={(e) => setSelectedTemplate(e.target.value)}
+                                        onChange={(e) => {setSelectedTemplate(e.target.value);setUtilityVariables([]);}}
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-[#008069] text-gray-800 font-bold appearance-none cursor-pointer"
                                     >
-                                        <option value="">Sem modelo — abrir conversa existente</option>
+                                        <option value="">{templateChat?'Selecione um modelo aprovado':'Sem modelo — abrir conversa existente'}</option>
                                         {utilityTemplates.map(t => <option key={t.id} value={t.language === 'pt_BR' ? t.name : t.id} disabled={!canSendCatalogTemplate(t, 'UTILITY', storeId)}>{templateOptionLabel(t, 'UTILITY', storeId)}</option>)}
                                     </select>
                                 </div>
 
+                                <CatalogVariableFields template={selectedUtility} values={utilityVariables} onChange={setUtilityVariables} disabled={isSendingTemplate}/>
                                 <button 
-                                    disabled={isSendingTemplate || (!!selectedTemplate && !utilityReady)}
+                                    disabled={isSendingTemplate || (Boolean(templateChat) && !selectedTemplate) || (!!selectedTemplate && !utilityReady)}
                                     onClick={async () => {
-                                        if (newChatPhone.length < 10) return alert("Número muito curto.");
-                                        let finalPhone = newChatPhone;
-                                        if (!finalPhone.startsWith('55')) finalPhone = `55${finalPhone}`;
+                                        if(templateSendLock.current)return;
+                                        const finalPhone = normalizeWhatsAppReplyRecipient(newChatPhone);
+                                        if(!finalPhone)return alert('Informe um telefone válido com DDD.');
+                                        const chatKey=catalogChatKey(finalPhone);
+                                        if(blockedContacts.includes(chatKey))return alert('Este contato está bloqueado.');
+                                        if(chatSessions[chatKey]?.assignedTo && chatSessions[chatKey]?.assignedTo!==auth.currentUser?.email)return alert('Assuma o atendimento antes de enviar.');
                                         
                                         if (selectedTemplate) {
                                             if (!utilityReady) return alert('Atualize e selecione um modelo de utilidade aprovado.');
                                             // --- DISPARO DE TEMPLATE OFICIAL DA META ---
+                                            if(!window.confirm('Enviar este modelo de utilidade ao contato? O envio pode gerar cobrança da Meta.'))return;
+                                            templateSendLock.current=true;
                                             setIsSendingTemplate(true);
                                             try {
                                                 const res = await authenticatedFetch('/api/whatsapp-send', {
@@ -1619,30 +1634,29 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                                         action: 'send_catalog_template',
                                                         storeId: storeId,
                                                         toPhone: finalPhone,
-                                                        templateName: selectedTemplate
+                                                        templateName: selectedTemplate,
+                                                        variables: utilityVariables
                                                     })
                                                 });
                                                 
-                                                if (res.ok) {
-                                                    setActiveChat(finalPhone);
+                                                const result=await res.json();
+                                                if (res.ok && result.success) {
+                                                    setActiveChat(chatKey);
+                                                    if(result.tracking_warning)alert('Modelo aceito pela Meta; histórico ainda não confirmado. Não reenvie sem conferir.');
                                                     setShowNewChatModal(false);
                                                     setNewChatPhone('');
                                                     setSelectedTemplate(''); // Reseta pro próximo
                                                 } else {
-                                                    const err = await res.json();
-                                                    alert('A Meta recusou o template. Verifique se o nome confere com o painel deles.\nDetalhe: ' + (err.error || 'Erro interno'));
+                                                    alert('Modelo não enviado: ' + (result.error || 'A Meta não confirmou o envio.'));
                                                 }
                                             } catch (error) {
                                                 alert("Erro de conexão ao acionar a API da Meta.");
                                             } finally {
+                                                templateSendLock.current=false;
                                                 setIsSendingTemplate(false);
                                             }
                                         } else {
-                                            const existingPhone = Object.keys(chats).find(phone => {
-                                                const digits = String(phone).replace(/\D/g, '');
-                                                const target = finalPhone.replace(/^55/, '');
-                                                return digits.replace(/^55(?=\d{10,11}$)/, '') === target;
-                                            });
+                                            const existingPhone = Object.keys(chats).find(phone => phone===chatKey);
                                             if (!existingPhone) return alert('Nenhuma conversa existente com esse telefone. Selecione um modelo aprovado ou aguarde o cliente escrever.');
                                             setActiveChat(existingPhone);
                                             setShowNewChatModal(false);
@@ -1952,7 +1966,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                     <p className="text-sm text-gray-700 font-bold my-2">Selecione um modelo de marketing da sua loja:</p>
                                     <select 
                                         value={broadcastTemplate}
-                                        onChange={(e) => { setBroadcastTemplate(e.target.value); setBasePreview(null); }}
+                                        onChange={(e) => { setBroadcastTemplate(e.target.value); setMarketingVariables([]); setBroadcastSelectedProduct(''); setBasePreview(null); }}
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-blue-600 text-gray-800 font-medium appearance-none cursor-pointer border border-gray-200 shadow-sm"
                                     >
                                         <option value="">Selecione um modelo aprovado...</option>
@@ -1960,6 +1974,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                     </select>
                                 </div>
 
+                                <CatalogVariableFields template={selectedMarketing} values={useOccasion?[broadcastOccasion]:useProduct?(()=>{const prod=products.find(p=>p.id===broadcastSelectedProduct);return prod?[prod.name,Number(prod.promotionalPrice>0?prod.promotionalPrice:prod.price).toFixed(2).replace('.',',')]:[];})():marketingVariables} onChange={setMarketingVariables} disabled={isBroadcasting} special={useOccasion||useProduct}/>
                                 {useOccasion && (
                                     <div className="rounded-xl bg-sky-50 border border-sky-200 p-3 space-y-2">
                                         <label className="block font-bold text-xs text-sky-900">Ocasião do modelo aprovado</label>
@@ -1994,9 +2009,9 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                 )}
 
                                 <button 
-                                    disabled={isBroadcasting || !marketingReady || (broadcastAudienceMode === 'reactivation' && !reactivationPreview) || (broadcastAudienceMode === 'all' && (!basePreview || basePreview.sendableNow === 0))}
+                                    disabled={isBroadcasting || !marketingValuesReady || (broadcastAudienceMode === 'reactivation' && !reactivationPreview) || (broadcastAudienceMode === 'all' && (!basePreview || basePreview.sendableNow === 0))}
                                     onClick={async () => {
-                                        if (!marketingReady) return alert('Atualize e selecione um modelo de marketing aprovado.');
+                                        if (!marketingValuesReady) return alert('Selecione um modelo aprovado e preencha as variáveis.');
                                         const isReactivation = broadcastAudienceMode === 'reactivation';
                                         if (isReactivation && !reactivationPreview) {
                                             return alert("Calcule o público de reativação antes do envio.");
@@ -2012,7 +2027,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                         
                                         setIsBroadcasting(true);
                                         try {
-                                            let variablesToSend = [];
+                                            let variablesToSend = marketingVariables;
                                             if (useOccasion) {
                                                 variablesToSend = [broadcastOccasion];
                                             }
@@ -2046,7 +2061,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                             
                                             const data = await res.json();
                                             if (res.ok) {
-                                                alert(`✅ Sucesso! ${data.message}`);
+                                                alert(data.sent>0 ? `✅ ${data.message}` : `Nenhum envio confirmado. ${data.message||''}`);
                                                 setShowBroadcastModal(false);
                                                 setBroadcastTemplate('');
                                                 setBroadcastSelectedProduct('');
@@ -2077,7 +2092,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                 {broadcastAudienceMode === 'all' && (
                                     <div className="mt-3 space-y-2">
                                         <button type="button" onClick={handleBroadcastAllAuthorized}
-                                            disabled={isBroadcasting || !marketingReady || !basePreview?.sendableNow}
+                                            disabled={isBroadcasting || !marketingValuesReady || !basePreview?.sendableNow}
                                             className="w-full bg-emerald-700 text-white py-4 rounded-xl font-bold disabled:opacity-50">
                                             {isBroadcasting ? 'Processando campanha...' : 'Enviar para TODOS os autorizados'}
                                         </button>
@@ -2594,6 +2609,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                     >
                                         <Paperclip size={24} />
                                     </button>
+                                    <button type="button" onClick={()=>openUtilityModel(activeChat)} disabled={loadingSend || !resolveWhatsAppChatRecipient(chats[activeChat]?.msgs)} className="shrink-0 rounded-full bg-blue-50 text-blue-700 px-2.5 py-2 text-xs font-bold disabled:opacity-50" title="Enviar modelo oficial de utilidade">Modelos</button>
                                     <button
                                         type="button"
                                         onClick={openProductPicker}
