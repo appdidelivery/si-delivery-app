@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { storeLogoUrl, VELO_DEFAULT_ICON, storeInstallTheme } from '../src/utils/storeBranding.js';
+import { storeInstallMode } from '../src/utils/storeInstallMode.js';
 const luisaOrigin = 'https://acailuisa.velodelivery.com.br';
 const csiOrigin = 'https://www.convenienciasantaisabel.com.br';
 test('identidade visual usa logo cadastrado por loja e fallback Velo neutro', () => {
@@ -30,7 +31,7 @@ test('vitrine e checkout oferecem instalação sem substituir o manifesto por bl
   assert.match(html,/appinstalled/);
   assert.equal(existsSync(new URL('../public/manifest.json',import.meta.url)),false);
   assert.match(vite,/navigateFallback:\s*null/);
-  assert.match(install,/Adicionar à Tela de Início/);
+  assert.match(install,/mode\.instructions/);
 });
 
 test('card premium reflete a cor da loja e a chamada do nicho', () => {
@@ -61,7 +62,7 @@ test('card premium recebe somente perfil da loja carregada nas duas posições',
   assert.equal((home.match(/<StoreInstallButton storeName=\{storeSettings.name\} storeProfile=\{storeSettings\} storeId=\{storeId\}/g)||[]).length,2);
   assert.match(card,/storeLogoUrl\(storeProfile, storeId/);
   assert.match(card,/linear-gradient/);
-  assert.match(card,/Instalar aplicativo/);
+  assert.match(card,/mode\.label/);
 });
 
 
@@ -83,6 +84,24 @@ test('captura precoce do prompt e atualização das duas posições da vitrine',
   assert.equal(changes,2);
   const card = readFileSync(new URL('../src/components/StoreInstallButton.jsx',import.meta.url),'utf8');
   assert.match(card,/await event\.prompt\(\)/);
-  assert.match(card,/!ready && !busy/);
-  assert.doesNotMatch(card,/No menu do navegador/);
+  assert.match(card,/if \(!mode\.visible\) return null/);
+  assert.match(card,/setHelp\(v => !v\)/);
+  assert.doesNotMatch(card,/!ready && !busy/);
+});
+
+test('CTA não desaparece sem evento nativo, nem após cancelar a instalação', () => {
+  for (const userAgent of ['Android Chrome','iPhone Safari','Android Instagram','iPhone WhatsApp','Windows Chrome','Android; wv)']) {
+    const fallback=storeInstallMode({userAgent});
+    assert.equal(fallback.visible,true);
+    assert.equal(fallback.label,'Instalar aplicativo');
+    assert.ok(fallback.instructions.length>40);
+    assert.equal(storeInstallMode({userAgent,ready:true}).nativePrompt,true);
+  }
+  assert.equal(storeInstallMode({installed:true}).visible,false);
+  assert.equal(storeInstallMode({busy:true}).label,'Abrindo instalação...');
+  assert.match(storeInstallMode({userAgent:'iPhone Safari'}).instructions,/Compartilhar/);
+  assert.match(storeInstallMode({userAgent:'Android Chrome'}).instructions,/menu ⋮/);
+  assert.match(storeInstallMode({userAgent:'Android Instagram'}).instructions,/Abra esta loja no Chrome/);
+  assert.match(storeInstallMode({userAgent:'iPhone WhatsApp'}).instructions,/Abra esta loja no Safari/);
+  assert.match(storeInstallMode({platform:'MacIntel',maxTouchPoints:5}).instructions,/Safari/);
 });
