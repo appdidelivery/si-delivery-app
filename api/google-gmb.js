@@ -60,12 +60,54 @@ async function getValidGmbTokenAndIds(storeId) {
                 }
             }, { merge: true });
 
-            return { accessToken: newAccessToken, locationId: data.locationId };
+            return { accessToken: newAccessToken, locationId: data.locationId, accountId: data.accountId };
         } catch (error) {
             throw new Error("O Token do Google expirou e não pôde ser renovado. Desconecte e conecte novamente na aba Integrações.");
         }
     }
-    return { accessToken: data.accessToken, locationId: data.locationId };
+    return { accessToken: data.accessToken, locationId: data.locationId, accountId: data.accountId };
+}
+
+// Restringe a descoberta e alteração do vínculo a administradores e proprietários.
+async function canManageStore(user, storeId) {
+    if (user.admin === true || user.superAdmin === true) return true;
+    const email = String(user.email || '').trim().toLowerCase();
+    if (user.email_verified && ['appdedelivery@gmail.com','appdidelivery@gmail.com','projetosdiego.l@gmail.com'].includes(email)) return true;
+    const [profile, store] = await Promise.all([db.collection('users').doc(user.uid).get(), db.collection('stores').doc(storeId).get()]);
+    const owner = store.data() || {};
+    return owner.ownerUid === user.uid || Boolean(user.email_verified && email && email === String(owner.ownerEmail || owner.email || '').trim().toLowerCase()) || (profile.data()?.storeId === storeId && ['admin','owner'].includes(profile.data()?.role));
+}
+
+async function googlePages(url, key, token) {
+    const results = [];
+    const seen = new Set();
+    let next;
+    do {
+        const pageUrl = new URL(url);
+        if (next) pageUrl.searchParams.set('pageToken', next);
+        const response = await fetch(pageUrl, {headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(10000)});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error?.message || 'Não foi possível consultar os estabelecimentos no Google.');
+        results.push(...(data[key] || []));
+        next = data.nextPageToken;
+        if (next && seen.has(next)) throw new Error('Paginação inválida do Google.');
+        if (next) seen.add(next);
+    } while (next);
+    return results;
+}
+
+async function listBusinessLocations(token) {
+    const accounts = await googlePages('https://mybusinessaccountmanagement.googleapis.com/v1/accounts?pageSize=20', 'accounts', token);
+    const locations = [];
+    for (const account of accounts) {
+        if (!/^accounts\/\d+$/.test(account.name || '')) continue;
+        const rows = await googlePages('https://mybusinessbusinessinformation.googleapis.com/v1/' + account.name + '/locations?readMask=name,title,storefrontAddress&pageSize=100', 'locations', token);
+        for (const item of rows) {
+            if (!/^locations\/\d+$/.test(item.name || '')) continue;
+            locations.push({accountId: account.name.split('/')[1], locationId: item.name.split('/')[1], title: item.title || item.name, address: [...(item.storefrontAddress?.addressLines || []), item.storefrontAddress?.locality, item.storefrontAddress?.administrativeArea].filter(Boolean).join(', ')});
+        }
+    }
+    return locations;
 }
 
 // Handler Principal (Roteador da API)
@@ -88,9 +130,10 @@ export default async function handler(req, res) {
         return res.status(401).json({ success: false, error: 'Acesso negado: Token ausente.' });
     }
 
+    let user;
     try {
         const idToken = authHeader.split('Bearer ')[1];
-        await admin.auth().verifyIdToken(idToken);
+        user = await admin.auth().verifyIdToken(idToken);
     } catch (err) {
         console.error(`🚨 [SECURITY A2] Token Inválido na Rota GMB:`, err.message);
         return res.status(401).json({ success: false, error: 'Acesso negado: Token inválido ou expirado.' });
@@ -106,17 +149,39 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: 'O parâmetro storeId é obrigatório.' });
         }
 
+        if (!/^[A-Za-z0-9_-]+$/.test(storeId) || !(await canManageStore(user, storeId))) {
+            return res.status(403).json({success:false,error:'Usuário sem acesso administrativo a esta loja.'});
+        }
+        res.setHeader('Cache-Control','private, no-store');
+
         // 1. CHECAGEM DE STATUS RÁPIDA (Não consome chamadas pesadas da API)
         if (action === 'checkStatus') {
             const docSnap = await db.collection('settings').doc(storeId).get();
             const gmbData = docSnap.exists ? docSnap.data()?.integrations?.google_my_business : null;
-            return res.status(200).json({ connected: !!(gmbData && gmbData.accessToken) });
+            return res.status(200).json({ authorized: !!gmbData?.accessToken, connected: !!(gmbData?.accessToken && gmbData?.locationId), locationId: gmbData?.locationId || null, accountId: gmbData?.accountId || null, locationTitle: gmbData?.locationTitle || null });
         }
 
         // Para todas as outras requisições, validamos e extraímos o token
-        const { accessToken, locationId } = await getValidGmbTokenAndIds(storeId);
+        const { accessToken, locationId, accountId } = await getValidGmbTokenAndIds(storeId);
+
+        if (action === 'listLocations') {
+            if (req.method !== 'GET') return res.status(405).end();
+            return res.status(200).json({success:true, locations: await listBusinessLocations(accessToken)});
+        }
+        if (action === 'selectLocation') {
+            if (req.method !== 'POST') return res.status(405).end();
+            const locations = await listBusinessLocations(accessToken);
+            const selected = locations.find(item => item.accountId === String(params.accountId) && item.locationId === String(params.locationId));
+            if (!selected) return res.status(400).json({success:false,error:'Estabelecimento não disponível na conta Google autorizada.'});
+            await db.collection('settings').doc(storeId).update({
+                'integrations.google_my_business.accountId': selected.accountId,
+                'integrations.google_my_business.locationId': selected.locationId,
+                'integrations.google_my_business.locationTitle': selected.title
+            });
+            return res.status(200).json({success:true, location:selected});
+        }
         
-        if (!locationId && action !== 'getProfile') {
+        if (!locationId) {
             return res.status(400).json({ success: false, error: "O ID do Local não foi configurado na aba de integrações." });
         }
 
@@ -127,7 +192,7 @@ export default async function handler(req, res) {
         }
         const cleanLocationId = rawLoc.replace('accounts/-/', '').trim();
         const locationName = `locations/${cleanLocationId}`;
-        const accountLocationName = `accounts/-/locations/${cleanLocationId}`;
+        const accountLocationName = `accounts/${/^\d+$/.test(accountId || '') ? accountId : '-'}/locations/${cleanLocationId}`;
 
         // ==========================================
         // ESCOPOS DA INTEGRAÇÃO

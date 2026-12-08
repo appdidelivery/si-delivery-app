@@ -11,6 +11,50 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
     const [isLoading, setIsLoading] = useState(true);
     const [isConnected, setIsConnected] = useState(false);
     const [activeTab, setActiveTab] = useState('profile');
+    const [authorized, setAuthorized] = useState(false);
+    const [choosing, setChoosing] = useState(false);
+    const [locations, setLocations] = useState([]);
+    const [choice, setChoice] = useState('');
+    const [locationError, setLocationError] = useState('');
+    const [loadingLocations, setLoadingLocations] = useState(false);
+    const [locationTitle, setLocationTitle] = useState('');
+
+    const loadLocations = async () => {
+        setChoosing(true);
+        setLoadingLocations(true);
+        setLocationError('');
+        setChoice('');
+        setLocations([]);
+        try {
+            const res = await authenticatedFetch('/api/google-gmb?action=listLocations&storeId=' + encodeURIComponent(storeId));
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || 'Falha ao consultar empresas.');
+            setLocations(data.locations || []);
+        } catch (error) { setLocationError(error.message); }
+        finally { setLoadingLocations(false); }
+    };
+
+    const bindLocation = async () => {
+        const item = locations.find(l => l.accountId + ':' + l.locationId === choice);
+        if (!item) return;
+        setLoadingLocations(true);
+        setLocationError('');
+        try {
+            const res = await authenticatedFetch('/api/google-gmb', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({action:'selectLocation',storeId,accountId:item.accountId,locationId:item.locationId})
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || 'Falha ao vincular estabelecimento.');
+            setChoosing(false);
+            setReviews([]);
+            setMediaItems([]);
+            setProfileData({title:'',description:'',phone:'',vouchers:[]});
+            setActiveTab('profile');
+            await checkConnectionStatus();
+        } catch (error) { setLocationError(error.message); }
+        finally { setLoadingLocations(false); }
+    };
 
     const [profileData, setProfileData] = useState({ title: '', description: '', phone: '', vouchers: [] });
     const [postData, setPostData] = useState({ summary: '', imageUrl: '', topicType: 'STANDARD', startDate: '', endDate: '' });    const [productSearch, setProductSearch] = useState('');
@@ -71,7 +115,13 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
         try {
             const res = await authenticatedFetch(`/api/google-gmb?action=checkStatus&storeId=${storeId}`);
             const data = await res.json();
-            if (data.connected) {
+            if (!res.ok) throw new Error(data.error || 'Falha ao verificar conexão.');
+            setAuthorized(Boolean(data.authorized));
+            setLocationTitle(data.locationTitle || '');
+            if (data.authorized && !data.connected) {
+                setIsConnected(false);
+                await loadLocations();
+            } else if (data.connected) {
                 setIsConnected(true);
                 fetchProfileData();
             } else {
@@ -79,6 +129,7 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
             }
         } catch (error) {
             setIsConnected(false);
+            setLocationError(error.message);
         } finally {
             setIsLoading(false);
         }
@@ -321,6 +372,28 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
 
     if (isLoading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin text-blue-600" size={40} /></div>;
 
+    if (authorized && (choosing || !isConnected)) {
+        return (
+            <div className="bg-white p-6 md:p-10 rounded-3xl border border-slate-100 max-w-3xl mx-auto space-y-4">
+                <FaGoogle size={36} className="text-blue-600"/>
+                <h2 className="text-2xl font-black">Selecione seu estabelecimento</h2>
+                <p className="text-slate-600">Conta Google autorizada. Escolha o perfil que pertence a esta loja Velo.</p>
+                {locationError && <p role="alert" className="text-red-700">{locationError}</p>}
+                {loadingLocations ? <Loader2 className="animate-spin"/> : locations.length ? (
+                    <select aria-label="Estabelecimento Google" className="w-full border rounded-xl p-3" value={choice} onChange={e => setChoice(e.target.value)}>
+                        <option value="">Selecione uma empresa</option>
+                        {locations.map(l => <option key={l.accountId + ':' + l.locationId} value={l.accountId + ':' + l.locationId}>{l.title}{l.address ? ' — ' + l.address : ''}</option>)}
+                    </select>
+                ) : <p>Nenhum estabelecimento disponível. Confira as permissões da conta Google ou tente novamente.</p>}
+                <div className="flex flex-wrap gap-3">
+                    <button disabled={!choice || loadingLocations} onClick={bindLocation} className="bg-blue-600 text-white rounded-xl px-5 py-3 font-bold disabled:opacity-50">Vincular empresa</button>
+                    <button disabled={loadingLocations} onClick={loadLocations} className="border rounded-xl px-5 py-3">Atualizar lista</button>
+                    {isConnected && <button onClick={() => setChoosing(false)} className="border rounded-xl px-5 py-3">Cancelar</button>}
+                </div>
+            </div>
+        );
+    }
+
     if (!isConnected) {
         return (
             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-xl max-w-3xl mx-auto mt-10">
@@ -355,9 +428,10 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
                     <div className="bg-blue-100 text-blue-600 p-4 rounded-2xl"><FaGoogle size={28} /></div>
                     <div>
                         <h1 className="text-3xl font-black italic uppercase text-slate-900 leading-none">Google Meu Negócio</h1>
-                        <p className="text-green-600 font-bold text-xs uppercase tracking-widest mt-1 flex items-center gap-1"><CheckCircle size={14}/> Conectado e Sincronizando</p>
+                        <p className="text-green-600 font-bold text-xs uppercase tracking-widest mt-1 flex items-center gap-1"><CheckCircle size={14}/> {locationTitle ? 'Vinculado: ' + locationTitle : 'Estabelecimento vinculado'}</p>
                     </div>
                 </div>
+                <button onClick={loadLocations} className="text-sm font-bold text-blue-600 hover:underline">Trocar estabelecimento</button>
                 <button 
                     onClick={() => alert("Para sua segurança, a desconexão deve ser feita na aba de Integrações do Painel Velo.")}
                     className="text-xs font-bold text-red-500 uppercase tracking-widest hover:underline"
