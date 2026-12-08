@@ -26,3 +26,39 @@ export async function canRedeemAccess({source,target,claims,groupStores,permitte
   const [from,to]=await Promise.all([permitted(claims.uid,claims,source),permitted(claims.uid,claims,target)]);
   return from&&to;
 }
+
+const APPROVED_GROUP=['lovepicados','xisdale'];
+// One explicitly approved existing account only. Never trust an email supplied in the request body.
+export async function bindApprovedMultistoreAccount({db,auth,claims,storeId,approval,now=Date.now()}){
+  if(!APPROVED_GROUP.includes(storeId)||!claims?.uid||!approval)return false;
+  let config;try{config=JSON.parse(approval);}catch{return false;}
+  const email=normalizeEmail(config.email);
+  const cutoff=Date.parse(config.existingBefore);
+  const expiry=Date.parse(config.expiresAt);
+  if(!email||normalizeEmail(claims.email)!==email||!Number.isFinite(cutoff)||!Number.isFinite(expiry)||now>expiry)return false;
+  const account=await auth.getUserByEmail(email);
+  const created=Date.parse(account.metadata?.creationTime);
+  if(account.disabled||account.uid!==claims.uid||normalizeEmail(account.email)!==email||!Number.isFinite(created)||created>cutoff)return false;
+  // A server-authenticated UID is the only identity bound. Existing permissions remain unchanged.
+  const marker=db.collection('multistore_uid_approvals').doc('love-xis-existing-account-20261208');
+  return db.runTransaction(async tx=>{
+    const prior=await tx.get(marker);
+    if(prior.exists)return prior.data()?.uid===account.uid;
+    const queries=APPROVED_GROUP.map(id=>db.collection('team').where('storeId','==',id));
+    const snapshots=await Promise.all(queries.map(query=>tx.get(query)));
+    const stores=await Promise.all(APPROVED_GROUP.map(id=>tx.get(db.collection('stores').doc(id))));
+    if(stores.some(s=>!s.exists))return false;
+    const targets=[];
+    for(let i=0;i<snapshots.length;i++){
+      const records=snapshots[i].docs.filter(doc=>normalizeEmail(doc.data().email)===email);
+      if(records.length!==1)return false;
+      const record=records[0],m=record.data();
+      if(!isActiveTeamMember(m)||!permissionKeys.some(k=>m.permissions?.[k]===true))return false;
+      if([m.uid,m.userUid,m.authUid].some(uid=>uid&&uid!==account.uid))return false;
+      targets.push(record.ref);
+    }
+    for(const target of targets)tx.update(target,{authUid:account.uid});
+    tx.create(marker,{uid:account.uid,stores:APPROVED_GROUP,approvedAtMs:now});
+    return true;
+  });
+}

@@ -1,5 +1,5 @@
 import {randomBytes,createHash} from 'node:crypto';
-import {hasTeamStoreAccess,canRedeemAccess} from './multistoreAccess.js';
+import {hasTeamStoreAccess,canRedeemAccess,bindApprovedMultistoreAccount} from './multistoreAccess.js';
 const STORE_GROUPS = Object.freeze({
   lanches: Object.freeze(['lovepicados', 'xisdale']),
   mercadoMV: Object.freeze(['mercadomonteverde', 'mercadomonteverdesacogrande']),
@@ -90,6 +90,9 @@ export async function handleMultiStore({req,res,admin,db}) {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return bad(res, 401, 'Login necessário');
     const claims = await admin.auth().verifyIdToken(token, true);
+    if (action === 'list' || action === 'issue') {
+      await bindApprovedMultistoreAccount({db,auth:admin.auth(),claims,storeId:currentStore,approval:process.env.VELO_MULTISTORE_APPROVED_ACCOUNT});
+    }
     if (!(await permitted(db, claims.uid, claims, currentStore))) return bad(res, 403, 'Acesso à loja não autorizado. Confira o vínculo ativo na equipe e a verificação do e-mail.');
 
     if (action === 'list') {
