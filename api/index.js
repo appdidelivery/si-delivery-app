@@ -32,6 +32,7 @@ import {CSI_MARKETING_PROMPT,isExplicitCsiOptIn,shouldOfferCsiOptIn,storedCsiCon
 import { buildUnifiedWhatsAppAudience, latestOrderPerPhone, addInboundLead } from '../lib/whatsappLeadAudience.js';
 import { hasMarketingOptIn, hasEligibleMarketingConsent, normalizeMarketingPhone as normalizeVerifiedMarketingPhone, getLifecycleStage, brazilDayKey, isMarketingOptedOut, reserveMarketingAttempt } from '../lib/whatsappMarketingGuard.js';
 import { handleChangeTeamPassword } from '../server/changeTeamPassword.js';
+import {handleMultiStore} from '../server/multistore.js';
 import { handleLinvixRequest, syncLinvixStore } from '../lib/linvix.js';
 import { handleMetaWhatsAppSignup } from '../server/metaWhatsAppEmbeddedSignup.js';
 import { readStoreTemplates, verifyWabaPhone } from '../server/whatsappTemplateCatalog.js';
@@ -525,6 +526,8 @@ export default async function handler(req, res) {
     // ========================================================================
     // 🛡️ BLINDAGEM A2: MIDDLEWARE DE AUTENTICAÇÃO GLOBAL (ZERO TRUST)
     // ========================================================================
+    // Multiloja valida seu próprio token ou ticket de uso único, inclusive no rewrite genérico.
+    if (path === '/api/multistore') return handleMultiStore({req,res,admin,db});
     // Lista de rotas que NÃO exigem token do painel lojista (Webhooks, Cron, Público)
     const publicRoutes = [
         '/api/stripe-webhook',

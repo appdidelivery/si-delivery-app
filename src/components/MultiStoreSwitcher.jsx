@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification } from 'firebase/auth';
 import { Building2, Check, ChevronDown, Loader2 } from 'lucide-react';
 import { auth } from '../services/firebase';
 
@@ -17,7 +17,7 @@ async function invoke(action, token, target) {
     body: JSON.stringify({ action, ...(target ? { target } : {}) }),
     cache: 'no-store'
   });
-  if (!response.ok) throw new Error('Não foi possível verificar o acesso multiloja.');
+  if (!response.ok) { const data=await response.json().catch(()=>({})); throw new Error(data.error || 'Não foi possível verificar o acesso multiloja.'); }
   return response.json();
 }
 
@@ -27,6 +27,9 @@ export default function MultiStoreSwitcher({ currentStoreId }) {
   const [expanded, setExpanded] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
+  const [notice,setNotice]=useState('');
+  const [checking,setChecking]=useState(false);
+  const [emailVerified,setEmailVerified]=useState(true);
   // O storeId pode ser um ID legado diferente do slug. A origem visual
   // usa o hostname; a autorização de acesso continua exclusivamente no servidor.
   const hostname = window.location.hostname.toLowerCase();
@@ -44,18 +47,35 @@ export default function MultiStoreSwitcher({ currentStoreId }) {
         if (active) { setStores([]); setAuthReady(false); }
         return;
       }
-      if (active) setAuthReady(true);
+      if (active) { setAuthReady(true); setEmailVerified(user.emailVerified); }
       try {
         const token = await user.getIdToken();
         const response = await invoke('list', token);
-        if (active) setStores(response.stores.filter(id => Object.hasOwn(STORES, id)));
-      } catch {
-        if (active) setStores([]);
+        if (active) { setStores(response.stores.filter(id => Object.hasOwn(STORES, id))); setError(''); }
+      } catch (err) {
+        if (active) { setStores([]); setError(err.message); }
       }
     });
     return () => { active = false; unsubscribe(); };
   }, [activeStoreId, isPilot]);
 
+  const refreshAccess=async()=>{
+    setChecking(true);setError('');setNotice('');
+    try{
+      const user=auth.currentUser;if(!user)throw new Error('Entre novamente.');
+      await user.reload();setEmailVerified(user.emailVerified);
+      const result=await invoke('list',await user.getIdToken(true));
+      setStores(result.stores.filter(id=>Object.hasOwn(STORES,id)));
+      if(result.stores.length<2)setNotice('Ainda não há autorização para as duas lojas.');
+    }catch(err){setStores([]);setError(err.message);}finally{setChecking(false);}
+  };
+  const verifyEmail=async()=>{
+    setChecking(true);setError('');setNotice('');
+    try{
+      const user=auth.currentUser;if(!user?.email)throw new Error('Conta sem e-mail.');
+      await sendEmailVerification(user);setNotice('Link enviado. Confirme seu e-mail e clique em Verificar acesso.');
+    }catch(err){setError('Não foi possível enviar o link de confirmação.');}finally{setChecking(false);}
+  };
   const navigateTo = async target => {
     if (target === activeStoreId || switching) return;
     setError('');
@@ -70,8 +90,8 @@ export default function MultiStoreSwitcher({ currentStoreId }) {
         throw new Error('Destino inválido');
       }
       window.location.assign(destination.href);
-    } catch {
-      setError('Não foi possível trocar de loja. Tente novamente.');
+    } catch (err) {
+      setError(err.message || 'Não foi possível trocar de loja. Tente novamente.');
       setSwitching(false);
     }
   };
@@ -112,7 +132,7 @@ export default function MultiStoreSwitcher({ currentStoreId }) {
           </p>
           {stores.length < 2 && (
             <p role="status" className="px-3 py-3 text-[11px] leading-relaxed text-slate-600">
-              Vínculo multiloja em verificação. A conta precisa de permissão para as duas lojas.
+              A conta precisa estar autorizada na equipe de ambas as lojas.
             </p>
           )}
           {stores.map(id => (
@@ -128,6 +148,11 @@ export default function MultiStoreSwitcher({ currentStoreId }) {
               {id === activeStoreId && <Check size={16} className="shrink-0 text-blue-600" />}
             </button>
           ))}
+          {stores.length<2&&<div className="flex flex-col gap-2 px-3 py-2">
+            {!emailVerified&&<button type="button" disabled={checking} onClick={verifyEmail} className="min-h-[42px] rounded-lg bg-blue-50 text-xs font-bold text-blue-700">Confirmar meu e-mail</button>}
+            <button type="button" disabled={checking} onClick={refreshAccess} className="min-h-[42px] rounded-lg bg-slate-100 text-xs font-bold text-slate-700">{checking?'Verificando…':'Verificar acesso'}</button>
+          </div>}
+          {notice&&<p role="status" className="px-3 py-2 text-xs text-blue-700">{notice}</p>}
           {error && <p role="alert" className="border-t border-red-100 px-3 py-2 text-[11px] text-red-600">{error}</p>}
         </div>
       )}

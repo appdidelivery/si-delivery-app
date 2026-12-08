@@ -1260,7 +1260,7 @@ const educationalBanners = [
 
     useEffect(() => {
         if (auth.currentUser) {
-            const member = teamMembers.find(m => m.email === auth.currentUser.email);
+            const member = teamMembers.find(m => String(m.email || '').trim().toLowerCase() === String(auth.currentUser.email || '').trim().toLowerCase());
             if (member) {
                 setUserPermissions(member.permissions || {}); // É funcionário, pega as regras
             } else {
@@ -16268,7 +16268,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 
                                     // 2. SALVA AS PERMISSÕES NO FIRESTORE
                                     const { newPassword, ...restFormData } = teamForm;
-                                    const dataToSave = { ...restFormData, storeId: storeId, updatedAt: serverTimestamp() };
+                                    const dataToSave = { ...restFormData, email: String(restFormData.email || '').trim().toLowerCase(), storeId: storeId, updatedAt: serverTimestamp() };
                                     
                                     if (editingTeamId) {
                                         await updateDoc(doc(db, "team", editingTeamId), dataToSave);
