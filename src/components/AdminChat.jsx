@@ -229,8 +229,8 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     const [showBroadcastModal, setShowBroadcastModal] = useState(false);
     const [broadcastTemplate, setBroadcastTemplate] = useState('');
     const templateCatalog = useWhatsAppTemplates(storeId, showNewChatModal || showBroadcastModal);
-    const utilityTemplates = templateCatalog.templates.filter(t => t.category === 'UTILITY');
-    const marketingTemplates = templateCatalog.templates.filter(t => t.category === 'MARKETING');
+    const utilityTemplates = templateCatalog.templates.filter(t => canSendCatalogTemplate(t,'UTILITY',storeId));
+    const marketingTemplates = templateCatalog.templates.filter(t => canSendCatalogTemplate(t,'MARKETING',storeId));
     const selectedUtility = utilityTemplates.find(t => t.name === selectedTemplate && t.language === 'pt_BR');
     const selectedMarketing = marketingTemplates.find(t => t.name === broadcastTemplate && t.language === 'pt_BR');
     const utilityReady = !templateCatalog.loading && canSendCatalogTemplate(selectedUtility, 'UTILITY', storeId) && validCatalogVariables(selectedUtility,utilityVariables);
@@ -1597,7 +1597,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                 />
 
                                <div className="mt-2">
-                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} />
+                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} showList />
                                     <p className="text-sm text-gray-500 font-medium my-2">Selecione um modelo de utilidade da sua loja:</p>
                                     <select 
                                         value={selectedTemplate}
@@ -1605,6 +1605,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-[#008069] text-gray-800 font-bold appearance-none cursor-pointer"
                                     >
                                         <option value="">{templateChat?'Selecione um modelo aprovado':'Sem modelo — abrir conversa existente'}</option>
+                                        {utilityTemplates.length===0 && !templateCatalog.loading && <option disabled value="__none">Nenhum modelo de utilidade disponível</option>}
                                         {utilityTemplates.map(t => <option key={t.id} value={t.language === 'pt_BR' ? t.name : t.id} disabled={!canSendCatalogTemplate(t, 'UTILITY', storeId)}>{templateOptionLabel(t, 'UTILITY', storeId)}</option>)}
                                     </select>
                                 </div>
@@ -1962,7 +1963,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                 )}
 
                                 <div className="mt-2">
-                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} />
+                                    <WhatsAppCatalogStatus storeId={storeId} catalog={templateCatalog} showList />
                                     <p className="text-sm text-gray-700 font-bold my-2">Selecione um modelo de marketing da sua loja:</p>
                                     <select 
                                         value={broadcastTemplate}
@@ -1970,6 +1971,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                                         className="w-full p-4 bg-[#f0f2f5] rounded-xl outline-none focus:ring-2 ring-blue-600 text-gray-800 font-medium appearance-none cursor-pointer border border-gray-200 shadow-sm"
                                     >
                                         <option value="">Selecione um modelo aprovado...</option>
+                                        {marketingTemplates.length===0 && !templateCatalog.loading && <option disabled value="__none">Nenhum modelo de marketing disponível</option>}
                                         {marketingTemplates.map(t => <option key={t.id} value={t.language === 'pt_BR' ? t.name : t.id} disabled={!canSendCatalogTemplate(t, 'MARKETING', storeId)}>{templateOptionLabel(t, 'MARKETING', storeId)}</option>)}
                                     </select>
                                 </div>

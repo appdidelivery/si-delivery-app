@@ -92,14 +92,14 @@ export function WhatsAppCatalogStatus({ storeId, catalog, showList = false }) {
       {linkError && <p role="alert" className="text-red-700">{linkError}</p>}
     </> : <>
       <p>WABA {catalog.wabaId} · {catalog.templates.length} modelos · {catalog.templates.filter(t=>t.status==='APPROVED').length} aprovados · atualização a cada minuto</p>
-      {showList && <div className="space-y-2 max-h-56 overflow-y-auto">
+      {showList && <details><summary className="cursor-pointer font-bold text-blue-700">Consultar todos os modelos e status</summary><div className="space-y-2 max-h-56 overflow-y-auto mt-2">
         {catalog.templates.map(t => <div key={t.id} className="rounded bg-white border border-slate-200 p-2 break-all">
           <strong>{t.name}</strong><p>{categoryNames[t.category] || t.category} · {t.language} · {templateStatusLabel(t)}</p>
           {t.bodyText && <p className="whitespace-pre-wrap mt-1">{t.bodyText}</p>}
           {t.status==='APPROVED' && !canSendCatalogTemplate(t,t.category,storeId) && <p className="text-amber-700">Formato ou idioma ainda não suportado para envio pelo painel.</p>}
         </div>)}
         {!catalog.templates.length && <p>Nenhum modelo retornado pela Meta.</p>}
-      </div>}
+      </div></details>}
     </>}
   </div>;
 }

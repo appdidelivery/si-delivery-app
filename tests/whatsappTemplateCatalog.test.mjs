@@ -94,3 +94,5 @@ test('envio individual valida catálogo e não usa failover; botão direto e atu
  assert.match(ui,/variables: utilityVariables/);
  assert.match(catalog,/setInterval/);
 });
+
+test('seletores de envio oferecem apenas modelos aprovados e suportados; status permanece consultável',()=>{const ui=readFileSync(new URL('../src/components/AdminChat.jsx',import.meta.url),'utf8');assert.match(ui,/utilityTemplates = templateCatalog.templates.filter\(t => canSendCatalogTemplate/);assert.match(ui,/marketingTemplates = templateCatalog.templates.filter\(t => canSendCatalogTemplate/);assert.match(ui,/catalog=\{templateCatalog\} showList/);});
