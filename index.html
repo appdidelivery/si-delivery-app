@@ -24,6 +24,24 @@
     
     <!-- PWA Manifest dinâmico -->
     <link rel="manifest" href="/manifest.json" id="manifest-tag" />
+    <script id="velo-pwa-install-bootstrap">
+      // Capture browser eligibility before the React bundle loads.
+      (() => {
+        const state = window.__veloPwaInstall = { prompt: null, installed: false };
+        const notify = () => window.dispatchEvent(new Event('velo-pwa-install-change'));
+        window.addEventListener('beforeinstallprompt', event => {
+          event.preventDefault();
+          state.prompt = event;
+          state.installed = false;
+          notify();
+        });
+        window.addEventListener('appinstalled', () => {
+          state.prompt = null;
+          state.installed = true;
+          notify();
+        });
+      })();
+    </script>
 
     <!-- iOS / Safari specific meta tags -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
