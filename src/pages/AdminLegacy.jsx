@@ -13745,8 +13745,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             desc: 'Sincronize avaliações e poste ofertas direto do painel Velo.', 
                             icon: <FaStore className="text-blue-500" size={40}/>, 
                             fields:[
-                                {key: 'locationId', label: 'ID do Local (Google Location ID)'},
-                                {key: 'accessToken', label: 'Token de Acesso (Gerado pelo Backend)'}
+                                {key: 'connected', label: 'Vínculo validado'}
                             ],
                             helpUrl: 'https://business.google.com/locations',
                             helpText: 'Conectar Conta Google e Buscar ID'
@@ -13802,7 +13801,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     //att    Verifica se esta integração já tem dados salvos no Firebase
                                     const savedData = settings?.integrations?.[app.id] || {};
                                     // Consideramos 'Conectado' se a primeira chave obrigatória não estiver vazia
-                                    const isConnected = !!savedData[app.fields[0].key];
+                                    const isConnected = app.id === 'google_my_business' ? savedData.connected === true : !!savedData[app.fields[0].key];
 
                                     return (
                                         <div key={app.id} className="bg-white p-8 rounded-[3rem] shadow-sm border border-slate-100 flex flex-col justify-between hover:shadow-lg transition-all group relative overflow-hidden">
@@ -13876,7 +13875,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                 id={app.id === 'meta' ? 'btn-conectar-meta' : undefined}
                                                 onClick={() => {
                                                     // Interceptação Cirúrgica: Se for Meta e não estiver conectado, abre o pop-up nativo
-                                                    if (app.id === 'meta' && !isConnected) {
+                                                    if (app.id === 'google_my_business') { setActiveTab('google_business'); } else if (app.id === 'meta' && !isConnected) {
                                                         handleMetaLogin();
                                                     } else {
                                                         setSelectedIntegration(app);
@@ -16105,6 +16104,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             <form onSubmit={async (e) => {
                                 e.preventDefault();
                                 try {
+                                    if(selectedIntegration.id==='google_my_business'){setIsIntegrationModalOpen(false);setActiveTab('google_business');return;}
                                     // Validação Específica para WhatsApp Cloud API (Graph API)
                                     if (selectedIntegration.id === 'whatsapp' && integrationForm.phoneNumberId && integrationForm.apiToken) {
                                         // Bate no endpoint da Meta para validar credenciais antes de salvar
@@ -16171,60 +16171,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 )}
                                 {/* Renderiza os inputs com Blindagem Híbrida para OAuth */}
                                 {selectedIntegration.fields.map((field) => {
-                                    // BLINDAGEM MESTRA: Se for o Token do Google, troca o Input por um Botão de Login!
-                                    if (selectedIntegration.id === 'google_my_business' && field.key === 'accessToken') {
-                                        return (
-                                            <div key={field.key} className="space-y-3 mt-4 p-5 bg-blue-50 border border-blue-100 rounded-4xl">
-                                                <label className="text-xs font-black uppercase tracking-widest text-blue-800 flex items-center gap-2">
-                                                    <FaGoogle size={16}/> Autenticação Segura
-                                                </label>
-                                                {integrationForm.accessToken ? (
-                                                    <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-blue-100">
-                                                        <span className="text-xs font-black text-green-600 flex items-center gap-1"><CheckCircle size={14}/> Conectado</span>
-                                                        <div className="flex gap-3">
-                                                            <button type="button" onClick={async () => {
-                                                                const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-                                                                window.location.href = isLocal ? `/api/google-auth?storeId=${storeId}` : `/api/google-auth?storeId=${storeId}`;
-                                                            }} className="text-[10px] text-blue-600 font-bold uppercase tracking-widest hover:underline">Reconectar</button>
-                                                            
-                                                            <button type="button" onClick={async () => {
-                                                                if(window.confirm("Deseja desconectar o Google Meu Negócio?")) {
-                                                                    await updateDoc(doc(db, "settings", storeId), {
-                                                                        "integrations.google_my_business": null
-                                                                    });
-                                                                    setIntegrationForm({});
-                                                                    alert("Desconectado com sucesso!");
-                                                                }
-                                                            }} className="text-[10px] text-red-500 font-bold uppercase tracking-widest hover:underline">Desconectar</button>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <button 
-                                                        type="button"
-                                                        onClick={async () => {
-                                                            // Salva o Location ID no banco ANTES de sair da página para não perder o que o lojista digitou
-                                                            if (integrationForm.locationId) {
-                                                                await setDoc(doc(db, "settings", storeId), {
-                                                                    integrations: { google_my_business: { locationId: integrationForm.locationId } }
-                                                                }, { merge: true });
-                                                            }
-                                                            // Dispara o fluxo OAuth do backend centralizado
-                                                                            const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-                                                                            const authUrl = isLocal 
-                                                                                ? `http://localhost:3000/api/google-auth?storeId=${storeId}` 
-                                                                                : `https://app.velodelivery.com.br/api/google-auth?storeId=${storeId}`;
-                                                                            window.location.href = authUrl;
-                                                                        }}
-                                                                        className="w-full bg-blue-600 text-white p-4 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-blue-700 transition-all flex justify-center items-center gap-2 shadow-md active:scale-95"
-                                                                    >
-                                                                        Fazer Login com o Google
-                                                                    </button>
-                                                )}
-                                                <p className="text-[10px] text-blue-600/70 font-bold leading-tight">Obrigatório. O Google gerará seu Token automaticamente após o login.</p>
-                                            </div>
-                                        );
-                                    }
-                                    
+                                    if (selectedIntegration.id === 'google_my_business') return null;
+
                                     // BLINDAGEM MESTRA: Botão Seguro e Automático para Autenticação na Meta
                                     else if (selectedIntegration.id === 'meta' && field.key === 'marketingToken') {
                                         return (

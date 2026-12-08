@@ -12,6 +12,11 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
     const [isConnected, setIsConnected] = useState(false);
     const [activeTab, setActiveTab] = useState('profile');
     const [authorized, setAuthorized] = useState(false);
+    const [canManageLocations,setCanManageLocations]=useState(false);
+    const [pendingApproval,setPendingApproval]=useState(false);
+    const [connecting,setConnecting]=useState(false);
+    const connectGoogle=async()=>{setConnecting(true);setLocationError('');try{const res=await authenticatedFetch('/api/google-gmb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'beginOAuth',storeId})});const d=await res.json();if(!res.ok||!d.url)throw new Error(d.error||'Não foi possível conectar.');window.location.assign(d.url);}catch(e){setLocationError(e.message);setConnecting(false);}};
+    const disconnectGoogle=async()=>{if(!window.confirm('Desconectar apenas esta loja?'))return;try{const res=await authenticatedFetch('/api/google-gmb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'disconnect',storeId})});const d=await res.json();if(!res.ok)throw new Error(d.error);setChoosing(false);setLocations([]);await checkConnectionStatus();}catch(e){setLocationError(e.message);}};
     const [choosing, setChoosing] = useState(false);
     const [locations, setLocations] = useState([]);
     const [choice, setChoice] = useState('');
@@ -117,10 +122,13 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Falha ao verificar conexão.');
             setAuthorized(Boolean(data.authorized));
+            setCanManageLocations(data.canManageLocations===true);
+            setPendingApproval(Boolean(data.pendingApproval));
+            setChoosing(false);setLocations([]);setChoice('');
             setLocationTitle(data.locationTitle || '');
             if (data.authorized && !data.connected) {
                 setIsConnected(false);
-                await loadLocations();
+                if(data.canManageLocations===true) await loadLocations();
             } else if (data.connected) {
                 setIsConnected(true);
                 fetchProfileData();
@@ -372,7 +380,7 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
 
     if (isLoading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin text-blue-600" size={40} /></div>;
 
-    if (authorized && (choosing || !isConnected)) {
+    if (canManageLocations && authorized && (choosing || !isConnected)) {
         return (
             <div className="bg-white p-6 md:p-10 rounded-3xl border border-slate-100 max-w-3xl mx-auto space-y-4">
                 <FaGoogle size={36} className="text-blue-600"/>
@@ -387,6 +395,7 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
                 ) : <p>Nenhum estabelecimento disponível. Confira as permissões da conta Google ou tente novamente.</p>}
                 <div className="flex flex-wrap gap-3">
                     <button disabled={!choice || loadingLocations} onClick={bindLocation} className="bg-blue-600 text-white rounded-xl px-5 py-3 font-bold disabled:opacity-50">Vincular empresa</button>
+                    <button onClick={connectGoogle} disabled={connecting} className="border rounded-xl px-5 py-3">Reconectar Google</button>
                     <button disabled={loadingLocations} onClick={loadLocations} className="border rounded-xl px-5 py-3">Atualizar lista</button>
                     {isConnected && <button onClick={() => setChoosing(false)} className="border rounded-xl px-5 py-3">Cancelar</button>}
                 </div>
@@ -394,14 +403,16 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
         );
     }
 
+    if (!isConnected && pendingApproval && !canManageLocations) return <div className="bg-white p-8 rounded-3xl"><h2 className="text-xl font-bold">Vínculo aguardando validação</h2><p>Por segurança, a equipe Velo confirma o estabelecimento desta loja. Nenhuma outra empresa será exibida.</p><button onClick={checkConnectionStatus} className="border rounded-xl p-3 mt-3">Atualizar status</button></div>;
     if (!isConnected) {
         return (
             <div className="bg-white p-12 rounded-[3rem] border border-slate-100 text-center shadow-xl max-w-3xl mx-auto mt-10">
                 <FaGoogle size={48} className="text-blue-600 mx-auto mb-6" />
                 <h2 className="text-4xl font-black text-slate-800 mb-2 uppercase italic">Google Meu Negócio</h2>
                 <p className="text-slate-500 font-bold mb-8 text-sm">Conecte sua loja para sincronizar dados e dominar as buscas locais.</p>
+                {locationError && <p role="alert" className="text-red-700 mb-4">{locationError}</p>}
                 <div className="flex gap-4 justify-center">
-                    <button onClick={() => window.location.href = `/api/google-auth?storeId=${storeId}`} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black uppercase shadow-lg hover:bg-blue-700">
+                    <button onClick={connectGoogle} disabled={connecting} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black uppercase shadow-lg hover:bg-blue-700">
                         Conectar Conta Google
                     </button>
                     <a href="https://business.google.com/create" target="_blank" rel="noopener noreferrer" className="bg-slate-100 text-slate-700 px-8 py-4 rounded-2xl font-black uppercase shadow-sm hover:bg-slate-200">
@@ -431,13 +442,14 @@ export default function GoogleIntegrationDashboard({ storeId, products, storeSta
                         <p className="text-green-600 font-bold text-xs uppercase tracking-widest mt-1 flex items-center gap-1"><CheckCircle size={14}/> {locationTitle ? 'Vinculado: ' + locationTitle : 'Estabelecimento vinculado'}</p>
                     </div>
                 </div>
-                <button onClick={loadLocations} className="text-sm font-bold text-blue-600 hover:underline">Trocar estabelecimento</button>
-                <button 
-                    onClick={() => alert("Para sua segurança, a desconexão deve ser feita na aba de Integrações do Painel Velo.")}
+                {canManageLocations && <button onClick={loadLocations} className="text-sm font-bold text-blue-600 hover:underline">Trocar estabelecimento</button>}
+                {canManageLocations && <button 
+                    onClick={disconnectGoogle}
                     className="text-xs font-bold text-red-500 uppercase tracking-widest hover:underline"
                 >
                     Desconectar
-                </button>
+                </button>}
+                {canManageLocations && <button onClick={connectGoogle} disabled={connecting} className="text-sm text-blue-600">Reconectar Google</button>}
             </div>
 
             <div className="flex flex-col lg:flex-row gap-8">

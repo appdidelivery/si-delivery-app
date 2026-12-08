@@ -1,3 +1,4 @@
+import { isGmbSuperadmin,gmbRole,requireGmbActive,assertGmbReview,gmbToken,readGmbRecord,finishGmbOAuth,beginGmbOAuth,normalizeGmbLocation } from '../server/gmbIsolation.js';
 import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
 import sitemapHandler from '../server/apiHandlers/sitemap.js';
@@ -92,6 +93,8 @@ async function transferVfoodOnChain(senderSecretKeyJson, receiverPublicKeyString
 async function getGoogleAuthToken(storeId = null) {
     try {
         if (storeId) {
+            const secured = await readGmbRecord(storeId);
+            if (secured?.active) return await gmbToken(secured.active);
             const storeSnap = await db.collection('settings').doc(storeId).get();
             const googleConfig = storeSnap.data()?.integrations?.google_my_business;
 
@@ -532,7 +535,6 @@ export default async function handler(req, res) {
         '/api/linvix-stock-sync',
         '/api/journey-schedule',
         '/api/app-version',
-        '/api/google-auth',
         '/api/google-callback',
         '/api/mp-callback',
         '/api/create-mp-checkout',
@@ -7697,6 +7699,7 @@ Retorne APENAS um JSON válido com 3 chaves:
         try {
             // 1. Inserido o 'videoUrl' na extração de dados
             const { storeId, locationId, summary, imageUrl, videoUrl, productUrl, productId, topicType, startDate, endDate, couponCode } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
 
             // 2. A trava agora verifica se tem IMAGEM OU VÍDEO
             if (!storeId || !locationId || !summary || (!imageUrl && !videoUrl)) {
@@ -7787,14 +7790,14 @@ Retorne APENAS um JSON válido com 3 chaves:
 
             let activeToken;
             try {
-                activeToken = await getGoogleAuthToken(storeId);
+                activeToken = await gmbToken(gmbActive);
             } catch (err) {
                 console.error("❌ Falha na Autenticação GMB:", err);
                 return res.status(500).json({ error: err.message || 'Falha ao autenticar com o Google Meu Negócio.' });
             }
 
-            const cleanLocationId = locationId.replace('locations/', '');
-            const parentName = `accounts/-/locations/${cleanLocationId}`;
+            const cleanLocationId = gmbActive.locationId;
+            const parentName = `accounts/${gmbActive.accountId}/locations/${cleanLocationId}`;
 
             const googleRes = await fetch(`https://mybusiness.googleapis.com/v4/${parentName}/localPosts`, {
                 method: 'POST',
@@ -7823,82 +7826,15 @@ Retorne APENAS um JSON válido com 3 chaves:
     // 24. GOOGLE OAUTH: GERAR LINK DE LOGIN (CONSENT SCREEN)
     // ------------------------------------------------------------------------
     else if (path === '/api/google-auth') {
-        if (req.method !== 'GET') return res.status(405).end();
-        const { storeId } = req.query;
-        if (!storeId) return res.status(400).send("Parâmetro storeId é obrigatório.");
-
-        const clientId = process.env.GOOGLE_CLIENT_ID;
-        if (!clientId) return res.status(500).send("GOOGLE_CLIENT_ID não configurado no servidor.");
-
-        const isLocal = req.headers.host.includes('localhost') || req.headers.host.includes('127.0.0.1');
-        const redirectUri = isLocal ? 'http://localhost:3000/api/google-callback' : 'https://app.velodelivery.com.br/api/google-callback';
-
-       // Escopos combinados: Google Meu Negócio + Google Analytics (Leitura)
-        const scope = encodeURIComponent('https://www.googleapis.com/auth/business.manage https://www.googleapis.com/auth/analytics.readonly');
-        
-        // prompt=consent e access_type=offline são CRÍTICOS para recebermos o Refresh Token
-        const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=code&scope=${scope}&access_type=offline&prompt=consent&state=${storeId}`;
-
-        res.writeHead(302, { Location: authUrl });
-        res.end();
+        if(req.method!=='POST')return res.status(405).end();
+        try{return res.status(200).json({url:await beginGmbOAuth(db,req.user,req.body.storeId)});}
+        catch(e){return res.status(e.statusCode||500).json({error:e.statusCode?e.message:'Falha na autorização Google.'});}
     }
-    // ------------------------------------------------------------------------
-    // 25. GOOGLE OAUTH: CALLBACK E SALVAMENTO DE TOKENS
-    // ------------------------------------------------------------------------
     else if (path === '/api/google-callback') {
-        if (req.method !== 'GET') return res.status(405).end();
-        
-        const { code, state, error } = req.query;
-        
-        if (error) return res.status(400).send("Acesso negado pelo usuário no Google.");
-        if (!code || !state) return res.status(400).send("Parâmetros do Google ausentes.");
-
-        const storeId = state; // O state carrega o ID da loja do cliente
-        const isLocal = req.headers.host.includes('localhost') || req.headers.host.includes('127.0.0.1');
-        const redirectUri = isLocal ? 'http://localhost:3000/api/google-callback' : 'https://app.velodelivery.com.br/api/google-callback';
-
-        try {
-            // 1. Troca o código de autorização pelos Tokens de Acesso
-            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({
-                    client_id: process.env.GOOGLE_CLIENT_ID,
-                    client_secret: process.env.GOOGLE_CLIENT_SECRET,
-                    code: code,
-                    grant_type: 'authorization_code',
-                    redirect_uri: redirectUri
-                })
-            });
-
-            const tokenData = await tokenRes.json();
-            
-            if (!tokenRes.ok) {
-                console.error("❌ Erro ao gerar Token Google:", tokenData);
-                throw new Error(tokenData.error_description || "Erro ao obter token do Google");
-            }
-
-            // 2. Salva os tokens de forma segura no Firebase, atrelados ao lojista
-            await db.collection('settings').doc(storeId).set({
-                integrations: {
-                    google_my_business: {
-                        accessToken: tokenData.access_token,
-                        refreshToken: tokenData.refresh_token || null, // Salva o refresh se vier
-                        expiresIn: tokenData.expires_in,
-                        connectedAt: admin.firestore.FieldValue.serverTimestamp()
-                    }
-                }
-            }, { merge: true });
-
-            // 3. Redireciona de volta para o painel administrativo da Velo
-            const returnHost = isLocal ? 'http://localhost:5173' : 'https://app.velodelivery.com.br';
-            res.writeHead(302, { Location: `${returnHost}/admin?google_connected=true` });
-            res.end();
-
-        } catch (err) {
-            console.error("❌ Erro Fatal no Google Callback:", err);
-            res.status(500).send(`Erro interno ao autorizar Google: ${err.message}`);
-        }
+        if(req.method!=='GET')return res.status(405).end();
+        if(req.query.error)return res.status(400).send('Autorização Google cancelada.');
+        try{const url=await finishGmbOAuth(db,admin.auth(),req.query.code,req.query.state);res.writeHead(302,{Location:url});return res.end();}
+        catch(e){return res.status(e.statusCode||500).send(e.statusCode?e.message:'Falha na autorização Google.');}
     }
     // ------------------------------------------------------------------------
     // 25.5 META: TROCA SEGURA DE TOKEN E BUSCA AUTOMÁTICA DE ATIVOS
@@ -8264,6 +8200,8 @@ Retorne APENAS um JSON válido com 3 chaves:
 
         try {
             const { storeId, reviewId, googleReviewName, replyText } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user);
+            assertGmbReview(gmbActive,googleReviewName);
 
             // 1. Validações Críticas (Blindagem)
             if (!storeId || !reviewId || !replyText) {
@@ -8276,7 +8214,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             // 2. Geração do Token da Máquina
             let activeToken;
             try {
-                activeToken = await getGoogleAuthToken();
+                activeToken = await gmbToken(gmbActive);
             } catch (err) {
                 return res.status(500).json({ error: 'Falha ao autenticar com a infraestrutura do Google.' });
             }
@@ -8318,7 +8256,7 @@ Retorne APENAS um JSON válido com 3 chaves:
 
         } catch (error) {
             console.error('❌ Erro Fatal (Reply Google):', error);
-            return res.status(500).json({ error: `Erro interno no servidor: ${error.message}` });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8329,12 +8267,13 @@ Retorne APENAS um JSON válido com 3 chaves:
         if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
         try {
             const { storeId, locationId, days } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
             if (!storeId || !locationId) return res.status(400).json({ error: 'Faltam dados.' });
 
             const periodDays = days ? Number(days) : 30; // 30 dias é o padrão se não enviar nada
 
-            const activeToken = await getGoogleAuthToken(storeId);
-            const stdLocation = `locations/${locationId.split('/').pop()}`;
+            const activeToken = await gmbToken(gmbActive);
+            const stdLocation = `locations/${gmbActive.locationId}`;
 
             const end = new Date();
             const start = new Date();
@@ -8357,7 +8296,7 @@ Retorne APENAS um JSON válido com 3 chaves:
 
             return res.status(200).json({ success: true, metrics: { views, clicks, calls } });
         } catch (error) {
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8482,10 +8421,11 @@ Retorne APENAS um JSON válido com 3 chaves:
         if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
         try {
             const { storeId, locationId, faqList } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
             if (!storeId || !locationId || !faqList || !faqList.length) return res.status(400).json({ error: 'Lista de FAQ vazia.' });
 
-            const activeToken = await getGoogleAuthToken(storeId);
-            const stdLocation = `locations/${locationId.split('/').pop()}`;
+            const activeToken = await gmbToken(gmbActive);
+            const stdLocation = `locations/${gmbActive.locationId}`;
 
             let syncedCount = 0;
             for (const item of faqList) {
@@ -8511,7 +8451,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             }
             return res.status(200).json({ success: true, syncedCount });
         } catch (error) {
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8522,8 +8462,9 @@ Retorne APENAS um JSON válido com 3 chaves:
         if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
         try {
             const { storeId, locationId, isClosed, startDate, endDate } = req.body;
-            const activeToken = await getGoogleAuthToken(storeId);
-            const stdLocation = `locations/${locationId.split('/').pop()}`;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
+            const activeToken = await gmbToken(gmbActive);
+            const stdLocation = `locations/${gmbActive.locationId}`;
 
             let specialHours = { specialHourPeriods: [] };
 
@@ -8546,7 +8487,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             if (!resGoogle.ok) throw new Error('Falha ao atualizar horários no Google.');
             return res.status(200).json({ success: true });
         } catch (error) {
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8557,10 +8498,11 @@ Retorne APENAS um JSON válido com 3 chaves:
         if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
         try {
             const { storeId, locationId, schedule } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
             if (!storeId || !locationId || !schedule) return res.status(400).json({ error: 'Dados incompletos.' });
 
-            const activeToken = await getGoogleAuthToken(storeId);
-            const stdLocation = `locations/${locationId.split('/').pop()}`;
+            const activeToken = await gmbToken(gmbActive);
+            const stdLocation = `locations/${gmbActive.locationId}`;
 
             // Mapeamento Velo (0 a 6) para Google (SUNDAY a SATURDAY)
             const daysMap = { 0: 'SUNDAY', 1: 'MONDAY', 2: 'TUESDAY', 3: 'WEDNESDAY', 4: 'THURSDAY', 5: 'FRIDAY', 6: 'SATURDAY' };
@@ -8611,7 +8553,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             return res.status(200).json({ success: true });
         } catch (error) {
             console.error('Erro ao sincronizar Horários Regulares:', error);
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8622,16 +8564,17 @@ Retorne APENAS um JSON válido com 3 chaves:
         if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
         try {
             const { storeId, locationId, productsList, storeDomain } = req.body;
+            const gmbActive = await requireGmbActive(db,storeId,req.user,locationId);
             if (!storeId || !locationId || !productsList) return res.status(400).json({ error: 'Faltam dados.' });
 
             let activeToken;
             try {
-                activeToken = await getGoogleAuthToken(storeId);
+                activeToken = await gmbToken(gmbActive);
             } catch (err) {
                 return res.status(500).json({ error: 'Falha ao autenticar com o Google Meu Negócio.' });
             }
 
-            const parentName = `accounts/-/locations/${locationId.split('/').pop()}`;
+            const parentName = `accounts/${gmbActive.accountId}/locations/${gmbActive.locationId}`;
             
             let syncedCount = 0;
             const batchPromises = productsList.map(async (p) => {
@@ -8708,7 +8651,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             return res.status(200).json({ success: true, syncedCount });
         } catch (error) {
             console.error('❌ Erro Crítico na Rota de Catálogo:', error);
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8717,16 +8660,10 @@ Retorne APENAS um JSON válido com 3 chaves:
     else if (path === '/api/sync-google-reviews') {
         try {
             const { storeId: targetStoreId } = req.body;
+            if(targetStoreId) await gmbRole(db,req.user,targetStoreId);
+            else if(!isGmbSuperadmin(req.user)) return res.status(403).json({error:'Acesso negado.'});
             console.log(`🔄 Iniciando Sincronização de Avaliações ${targetStoreId ? `para ${targetStoreId}` : 'Global'}...`);
             
-            let activeToken;
-            try {
-                activeToken = await getGoogleAuthToken();
-            } catch (err) {
-                console.error("Falha ao gerar token central:", err.message);
-                return res.status(500).json({ error: "Falha na geração de token GCP." });
-            }
-
             // Se recebeu storeId, busca apenas essa, senão busca todas
             let settingsQuery;
             if (targetStoreId) {
@@ -8738,7 +8675,7 @@ Retorne APENAS um JSON válido com 3 chaves:
             let totalSync = 0;
             const syncPromises = settingsQuery.docs.map(async (storeDoc) => {
                 const storeId = storeDoc.id;
-                const config = storeDoc.data().integrations?.google_my_business;
+                const config = (await readGmbRecord(storeId))?.active;
                 // ... (O restante do código interno permanece igual)
 
                 // Não checamos mais o refreshToken, apenas o ID do local no Google
@@ -8747,7 +8684,8 @@ Retorne APENAS um JSON válido com 3 chaves:
                 try {
                     // MODO WILD CARD (Puxa direto sem listar contas)
                     let cleanLocation = config.locationId.trim().replace('locations/', '');
-                    let parentName = `accounts/-/locations/${cleanLocation}`;
+                    let parentName = `accounts/${config.accountId}/locations/${cleanLocation}`;
+                    const activeToken=await gmbToken(config);
 
                     // Busca Avaliações
                     const googleRes = await fetch(`https://mybusiness.googleapis.com/v4/${parentName}/reviews`, {
@@ -8788,7 +8726,7 @@ Retorne APENAS um JSON válido com 3 chaves:
 
         } catch (error) {
             console.error('❌ Erro na Rota de Sincronização:', error);
-            return res.status(500).json({ error: error.message });
+            return res.status(error.statusCode||500).json({ error: error.message });
         }
     }
 
@@ -8796,6 +8734,7 @@ Retorne APENAS um JSON válido com 3 chaves:
     // 28. ROTA TEMPORÁRIA: FAZER O ROBÔ ACEITAR CONVITES DO GOOGLE
     // ------------------------------------------------------------------------
     else if (path === '/api/accept-bot-invites') {
+        if(!isGmbSuperadmin(req.user))return res.status(403).json({error:'Acesso negado.'});
         try {
             const activeToken = await getGoogleAuthToken();
 
