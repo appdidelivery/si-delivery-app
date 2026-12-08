@@ -428,11 +428,19 @@ export default async function handler(req, res) {
     }
     // Consolidated endpoints: preserve public URLs while reducing Vercel Hobby function count.
     const consolidatedPath = req.url.split('?')[0];
+    // Vercel rewrites may preserve the original public URL in req.url.
+    // Only the public, read-only installation manifest bypasses dashboard authentication.
+    if (consolidatedPath === '/manifest.json' || consolidatedPath === '/api/manifest') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.setHeader('Allow', 'GET, HEAD');
+            return res.status(405).end();
+        }
+        return manifestHandler(req, res);
+    }
     const consolidatedHandlers = {
         '/api/robots': robotsHandler,
         '/api/sitemap': sitemapHandler,
         '/api/llms': llmsHandler,
-        '/api/manifest': manifestHandler,
         '/api/google-index': googleIndexHandler,
         '/api/generate-promo-copy': generatePromoCopyHandler
     };
