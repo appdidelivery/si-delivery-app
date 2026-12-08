@@ -1,3 +1,5 @@
+import AcaiDistributionPicker from '../components/AcaiDistributionPicker';
+import {acaiDistributionEnabled,DEFAULT_ACAI_DISTRIBUTION,getAcaiDistribution,acaiDistributionName} from '../lib/acaiDistribution.js';
 import { useStore } from '../../src/context/StoreContext';
 import React, { useState, useEffect } from 'react';
 import MultiStoreSwitcher from '../components/MultiStoreSwitcher';
@@ -2463,6 +2465,7 @@ const [vipMissions, setVipMissions] = useState([]);
                     return alert(`❌ Produto ${foundProduct.name} está esgotado no sistema.`);
                 }
 
+                if(acaiDistributionEnabled(storeStatus,foundProduct)) {setPdvActiveProduct({...foundProduct,quantity:1,basePrice:effectiveUnitPrice(foundProduct),price:effectiveUnitPrice(foundProduct),selectedComplements:[],acaiDistribution:DEFAULT_ACAI_DISTRIBUTION});return;}
                 const existingItem = manualCart.find(it => it.id === foundProduct.id);
                 if (existingItem) {
                     if (existingItem.quantity >= Number(foundProduct.stock)) {
@@ -8983,14 +8986,15 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                     }
 
                                                     const ex = manualCart.find(it => it.id === p.id);
-                                                    if (p.complements && p.complements.length > 0) {
+                                                    if (acaiDistributionEnabled(storeStatus,p) || (p.complements && p.complements.length > 0)) {
                                                         // Se tem complemento cadastrado, abre a tela de montagem antes de jogar pro carrinho
                                                         setPdvActiveProduct({ 
                                                             ...p, 
                                                             quantity: 1, 
                                                             basePrice: effectiveUnitPrice(p),
                                                             price: effectiveUnitPrice(p),
-                                                            selectedComplements: [] 
+                                                            selectedComplements: [],
+                                                            ...(acaiDistributionEnabled(storeStatus,p)?{acaiDistribution:DEFAULT_ACAI_DISTRIBUTION}:{})
                                                         });
                                                     } else {
                                                         // Se não tem, vai direto pro carrinho
@@ -9040,7 +9044,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         </div>
                                         
                                         <div className="flex-1 overflow-y-auto custom-scrollbar space-y-6 pr-2">
-                                            {pdvActiveProduct.complements.map((grupo, gIdx) => (
+                                            {acaiDistributionEnabled(storeStatus,pdvActiveProduct) && <AcaiDistributionPicker value={pdvActiveProduct.acaiDistribution||DEFAULT_ACAI_DISTRIBUTION} onChange={choice=>setPdvActiveProduct(prev=>({...prev,acaiDistribution:choice}))}/>}
+                                            {(pdvActiveProduct.complements||[]).map((grupo, gIdx) => (
                                                 <div key={gIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
                                                     <div className="flex justify-between items-center mb-3">
                                                         <h4 className="font-black text-slate-700 uppercase">{grupo.name}</h4>
@@ -9098,7 +9103,8 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                 onClick={() => {
                                                     // Gera um ID único para este item, para permitir que o cliente peça dois burgers iguais, mas com acompanhamentos diferentes
                                                     const uniqueCartId = pdvActiveProduct.id + '-' + Date.now();
-                                                    const finalProduct = { ...pdvActiveProduct, id: uniqueCartId, isConfigured: true };
+                                                    const choice=acaiDistributionEnabled(storeStatus,pdvActiveProduct)?getAcaiDistribution(pdvActiveProduct.acaiDistribution):null;
+                                                    const finalProduct = { ...pdvActiveProduct, id: uniqueCartId, isConfigured: true, ...(choice?{originalProductId:pdvActiveProduct.id,name:acaiDistributionName(pdvActiveProduct.name,choice.id),acaiDistributionLabel:choice.label}:{}) };
                                                     setManualCart([...manualCart, finalProduct]);
                                                     setPdvActiveProduct(null);
                                                 }}
@@ -9633,6 +9639,10 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         }
                     }
 
+                    if(!pdvStockError){
+                        const configuredIds=new Set(manualCart.filter(item=>item.originalProductId && getAcaiDistribution(item.acaiDistribution)).map(item=>item.originalProductId));
+                        for(const id of configuredIds){const p=products.find(item=>item.id===id);const qty=manualCart.filter(item=>(item.originalProductId||item.id)===id).reduce((n,item)=>n+Number(item.quantity||0),0);if(!p||(p.stock!==undefined&&p.stock!==null&&p.stock!==''&&qty>Number(p.stock))){pdvStockError='Estoque insuficiente para as montagens de '+(p?.name||'açaí')+'.';break;}}
+                    }
                     if (pdvStockError) {
                         setIsSubmittingPOS(false);
                         return alert(`⚠️ Erro de Estoque:\n\n${pdvStockError}\n\nAjuste o carrinho antes de lançar o pedido.`);
@@ -9644,14 +9654,14 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         
                         // A) Baixa do Produto Principal (Se tiver estoque próprio)
                         if (cartItem.stock !== undefined && cartItem.stock !== null && cartItem.stock !== '') {
-                            const productRef = doc(db, "products", cartItem.id);
+                            const productRef = doc(db, "products", cartItem.originalProductId || cartItem.id);
                             promisesBaixa.push(updateDoc(productRef, { stock: increment(-Number(cartItem.quantity)) }));
                             
                             if (cartItem.metaCampaignId && (Number(cartItem.stock) - Number(cartItem.quantity) <= 0)) {
                                 authenticatedFetch('/api/meta-pause-campaign', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ storeId: storeId, productId: cartItem.id })
+                                    body: JSON.stringify({ storeId: storeId, productId: cartItem.originalProductId || cartItem.id })
                                 }).catch(e => console.error("Aviso Meta Ads", e));
                             }
                         }
@@ -9695,7 +9705,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         customerName: finalName, 
                         customerAddress: finalAddress, 
                         customerPhone: manualCustomer.phone || '', 
-                        items: manualCart,
+                        items: manualCart.map(item=>item.originalProductId&&getAcaiDistribution(item.acaiDistribution)?{...item,cartItemId:item.id,id:item.originalProductId}:item),
                         subtotal: cartSubtotal,
                         shippingFee: isPickup ? 0 : manualShippingFee,
                         extraFee: 0,
@@ -14340,6 +14350,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     deliveryLeadTime: form.deliveryLeadTime ? parseInt(form.deliveryLeadTime) : '',
                                     variations: form.variations ? form.variations.split(',').map(v => v.trim()).filter(v => v) :[],
                                     removables: form.removables ? form.removables.split(',').map(v => v.trim()).filter(v => v) :[],
+                                    ...(storeStatus?.storeNiche==='sweet'?{acaiDistributionEnabled:form.acaiDistributionEnabled===true}:{}),
                                     isActive: form.isActive !== false,
                                     storeId: storeId
                                 };
@@ -14874,6 +14885,10 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 )}
                                 {/* --- FIM: FICHA TÉCNICA --- */}
 
+                                {storeStatus?.storeNiche==='sweet' && <div className="border-t border-slate-100 pt-6 space-y-2">
+                                    <label className="flex items-center justify-between gap-3 p-4 rounded-2xl border border-purple-100 bg-purple-50 cursor-pointer"><span><strong className="block text-sm text-purple-900">Ativar variação de montagem do açaí</strong><span className="text-xs text-slate-600">Permite ao cliente escolher a distribuição de açaí e complementos neste produto.</span></span><input type="checkbox" role="switch" checked={form.acaiDistributionEnabled===true} onChange={e=>setForm(prev=>({...prev,acaiDistributionEnabled:e.target.checked}))} className="w-6 h-6 accent-purple-600 shrink-0"/></label>
+                                    {form.acaiDistributionEnabled===true && <AcaiDistributionPicker preview/>}
+                                </div>}
                                 {/* --- INÍCIO: CRIADOR DE COMPLEMENTOS --- */}
                                 <div className="space-y-4 pt-6 border-t border-slate-100">
                                     <div className="flex justify-between items-center">
