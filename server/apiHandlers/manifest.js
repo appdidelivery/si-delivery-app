@@ -20,7 +20,7 @@ const resolveStoreId = (host) => {
 
 const normalizeLogoUrl = (rawLogo, host, size, storeId) => {
     const absolute = new URL(storeLogoUrl({storeLogoUrl:rawLogo}, storeId, `https://${host}`), `https://${host}`).href;
-    if (absolute.includes('res.cloudinary.com') && absolute.includes('/upload/')) {
+    if (new URL(absolute).hostname === 'res.cloudinary.com' && absolute.includes('/upload/')) {
         return absolute.replace('/upload/', `/upload/c_pad,w_${size},h_${size},b_white,f_png,q_auto/`);
     }
     return absolute;
@@ -38,8 +38,8 @@ export default async function handler(req, res) {
     let name = isMarketHub ? 'Mercado MV | Escolha sua unidade' : 'Velo Delivery';
     let shortName = isMarketHub ? 'Mercado MV' : 'Velo';
     let themeColor = '#2563eb';
-    let logo192 = new URL(VELO_DEFAULT_ICON, `https://${host}`).href;
-    let logo512 = logo192;
+    let logo192 = null;
+    let logo512 = null;
 
     try {
         const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'zetesteapp';
@@ -76,8 +76,13 @@ export default async function handler(req, res) {
         theme_color: themeColor,
         background_color: '#ffffff',
         icons: [
-            { src: logo192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-            { src: logo512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+            { src: '/velo-pwa-v1-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: '/velo-pwa-v1-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+            // Prefer branded icons when Cloudinary can guarantee the exact PNG dimensions.
+            ...(logo192 && logo512 && new URL(logo192).hostname === 'res.cloudinary.com' && logo192 !== logo512
+                ? [{src:logo192,sizes:'192x192',type:'image/png',purpose:'any'}, {src:logo512,sizes:'512x512',type:'image/png',purpose:'any'}]
+                : logo192 && logo192 !== new URL(VELO_DEFAULT_ICON,`https://${host}`).href
+                    ? [{src:logo192,purpose:'any'}] : [])
         ]
     });
 }
