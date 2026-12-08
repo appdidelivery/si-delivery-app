@@ -28,3 +28,5 @@ test('storefront opens chooser for quick-add; selection is retained by checkout 
  assert.match(a,/acaiDistributionEnabled:form.acaiDistributionEnabled===true/);
  assert.match(a,/acaiDistributionName\(pdvActiveProduct.name,choice.id\)/);
 });
+
+test('PDV persists original SKU and verifies shared stock before decrement',()=>{const a=readFileSync(new URL('../src/pages/AdminLegacy.jsx',import.meta.url),'utf8');assert.match(a,/cartItem.originalProductId \|\| cartItem.id/);assert.match(a,/id:item.originalProductId/);assert.match(a,/configuredIds/);});

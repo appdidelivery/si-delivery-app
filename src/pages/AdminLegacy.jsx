@@ -2465,6 +2465,7 @@ const [vipMissions, setVipMissions] = useState([]);
                     return alert(`❌ Produto ${foundProduct.name} está esgotado no sistema.`);
                 }
 
+                if(acaiDistributionEnabled(storeStatus,foundProduct)) {setPdvActiveProduct({...foundProduct,quantity:1,basePrice:effectiveUnitPrice(foundProduct),price:effectiveUnitPrice(foundProduct),selectedComplements:[],acaiDistribution:DEFAULT_ACAI_DISTRIBUTION});return;}
                 const existingItem = manualCart.find(it => it.id === foundProduct.id);
                 if (existingItem) {
                     if (existingItem.quantity >= Number(foundProduct.stock)) {
@@ -9103,7 +9104,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                     // Gera um ID único para este item, para permitir que o cliente peça dois burgers iguais, mas com acompanhamentos diferentes
                                                     const uniqueCartId = pdvActiveProduct.id + '-' + Date.now();
                                                     const choice=acaiDistributionEnabled(storeStatus,pdvActiveProduct)?getAcaiDistribution(pdvActiveProduct.acaiDistribution):null;
-                                                    const finalProduct = { ...pdvActiveProduct, id: uniqueCartId, isConfigured: true, ...(choice?{name:acaiDistributionName(pdvActiveProduct.name,choice.id),acaiDistributionLabel:choice.label}:{}) };
+                                                    const finalProduct = { ...pdvActiveProduct, id: uniqueCartId, isConfigured: true, ...(choice?{originalProductId:pdvActiveProduct.id,name:acaiDistributionName(pdvActiveProduct.name,choice.id),acaiDistributionLabel:choice.label}:{}) };
                                                     setManualCart([...manualCart, finalProduct]);
                                                     setPdvActiveProduct(null);
                                                 }}
@@ -9638,6 +9639,10 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         }
                     }
 
+                    if(!pdvStockError){
+                        const configuredIds=new Set(manualCart.filter(item=>item.originalProductId && getAcaiDistribution(item.acaiDistribution)).map(item=>item.originalProductId));
+                        for(const id of configuredIds){const p=products.find(item=>item.id===id);const qty=manualCart.filter(item=>(item.originalProductId||item.id)===id).reduce((n,item)=>n+Number(item.quantity||0),0);if(!p||(p.stock!==undefined&&p.stock!==null&&p.stock!==''&&qty>Number(p.stock))){pdvStockError='Estoque insuficiente para as montagens de '+(p?.name||'açaí')+'.';break;}}
+                    }
                     if (pdvStockError) {
                         setIsSubmittingPOS(false);
                         return alert(`⚠️ Erro de Estoque:\n\n${pdvStockError}\n\nAjuste o carrinho antes de lançar o pedido.`);
@@ -9649,14 +9654,14 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         
                         // A) Baixa do Produto Principal (Se tiver estoque próprio)
                         if (cartItem.stock !== undefined && cartItem.stock !== null && cartItem.stock !== '') {
-                            const productRef = doc(db, "products", cartItem.id);
+                            const productRef = doc(db, "products", cartItem.originalProductId || cartItem.id);
                             promisesBaixa.push(updateDoc(productRef, { stock: increment(-Number(cartItem.quantity)) }));
                             
                             if (cartItem.metaCampaignId && (Number(cartItem.stock) - Number(cartItem.quantity) <= 0)) {
                                 authenticatedFetch('/api/meta-pause-campaign', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ storeId: storeId, productId: cartItem.id })
+                                    body: JSON.stringify({ storeId: storeId, productId: cartItem.originalProductId || cartItem.id })
                                 }).catch(e => console.error("Aviso Meta Ads", e));
                             }
                         }
@@ -9700,7 +9705,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         customerName: finalName, 
                         customerAddress: finalAddress, 
                         customerPhone: manualCustomer.phone || '', 
-                        items: manualCart,
+                        items: manualCart.map(item=>item.originalProductId&&getAcaiDistribution(item.acaiDistribution)?{...item,cartItemId:item.id,id:item.originalProductId}:item),
                         subtotal: cartSubtotal,
                         shippingFee: isPickup ? 0 : manualShippingFee,
                         extraFee: 0,

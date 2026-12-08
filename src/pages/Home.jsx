@@ -593,7 +593,7 @@ export default function Home() {
       const itemToAdd = {
           ...selectedProduct,
           cartItemId: customId,
-          ...(acaiChoice?{acaiDistribution:acaiChoice.id,acaiDistributionLabel:acaiChoice.label}:{}),
+          ...(acaiChoice?{acaiDistribution:acaiChoice.id,acaiDistributionLabel:acaiChoice.label,acaiBasePrice:Number(selectedProduct.price||0),acaiAddonPrice:Math.max(0,calculateModalTotal()-(effectivePromoPrice(selectedProduct)||Number(selectedProduct.price||0)))}:{}),
           name: cartName,
           observation: itemObservation,
           price: calculateModalTotal() 
@@ -2136,7 +2136,7 @@ export default function Home() {
           // =======================================================================
           
           // 1. PRIMEIRO: Calculamos o preço final (A CORREÇÃO ESTÁ AQUI)
-      const finalPricePerUnit = getAcaiDistribution(p.acaiDistribution)?Number(p.price):getPriceWithQuantityDiscount(p, newQuantity);
+      const finalPricePerUnit = getAcaiDistribution(p.acaiDistribution)&&Number.isFinite(p.acaiBasePrice)?getPriceWithQuantityDiscount({...p,catalogBasePrice:p.acaiBasePrice},newQuantity)+Number(p.acaiAddonPrice||0):getAcaiDistribution(p.acaiDistribution)?Number(p.price):getPriceWithQuantityDiscount(p, newQuantity);
 
       // 2. SEGUNDO: Disparamos os Pixels (Agora a variável finalPricePerUnit já existe!)
       if (window.fbq) { 
@@ -2211,7 +2211,7 @@ export default function Home() {
                 }
                 // =======================================================================
 
-                const priceWithDiscount = getAcaiDistribution(item.acaiDistribution)?item.price:productOriginal ? getPriceWithQuantityDiscount(productOriginal, newQuantity) : item.price;
+                const priceWithDiscount = getAcaiDistribution(item.acaiDistribution)&&Number.isFinite(item.acaiBasePrice)?getPriceWithQuantityDiscount({...item,catalogBasePrice:item.acaiBasePrice},newQuantity)+Number(item.acaiAddonPrice||0):getAcaiDistribution(item.acaiDistribution)?item.price:productOriginal ? getPriceWithQuantityDiscount(productOriginal, newQuantity) : item.price;
                 return { ...item, quantity: newQuantity, price: priceWithDiscount };
             }
             return item;
