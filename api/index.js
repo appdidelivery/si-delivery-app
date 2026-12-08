@@ -35,6 +35,7 @@ import { handleChangeTeamPassword } from '../server/changeTeamPassword.js';
 import { handleLinvixRequest, syncLinvixStore } from '../lib/linvix.js';
 import { handleMetaWhatsAppSignup } from '../server/metaWhatsAppEmbeddedSignup.js';
 import { readStoreTemplates, verifyWabaPhone } from '../server/whatsappTemplateCatalog.js';
+import { canSendCatalogTemplate, validCatalogVariables, renderCatalogBody, catalogChatKey } from '../lib/whatsappCatalogPolicy.js';
 
 // --- IMPORTAÇÕES OFICIAIS SOLANA ---
 // 🛡️ REMOVIDO: Imports estáticos da Solana causam Erro 500 (ERR_REQUIRE_ESM) na Vercel.
@@ -2571,22 +2572,22 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
 
             const { phoneNumberId, apiToken } = waConfig;
             // Fail closed for catalog-based manual campaigns; existing automations are unchanged.
-            if (['broadcast', 'broadcast_reactivation', 'send_catalog_template'].includes(action)) {
+            let validatedCatalogTemplate=null;
+            if (['broadcast', 'broadcast_reactivation', 'send_catalog_template', 'send_template'].includes(action)) {
                 const fresh = (await db.collection('settings').doc(storeId).get()).data()?.integrations?.whatsapp || {};
                 try {
                     if (String(fresh.phoneNumberId) !== String(phoneNumberId) || fresh.apiToken !== apiToken) {
                         return res.status(409).json({error:'A conexão foi atualizada. Tente novamente após atualizar o painel.'});
                     }
                     const catalog = await readStoreTemplates(fresh);
-                    const expectedCategory = action === 'send_catalog_template' ? 'UTILITY' : 'MARKETING';
+                    const expectedCategory = ['send_catalog_template','send_template'].includes(action) ? 'UTILITY' : 'MARKETING';
                     const selected = catalog.templates.find(t => t.name === templateName && t.language === 'pt_BR' && t.status === 'APPROVED' && t.category === expectedCategory);
                     const vars = req.body.variables || [];
-                    const supportedDynamic = action !== 'send_catalog_template' && selected && !selected.unsupported &&
-                        ((storeId === 'csi' && templateName === 'velo_momentos_bebidas' && selected.bodyVariableCount === 1) ||
-                         (templateName === 'velo_lancamento_dinamico' && selected.bodyVariableCount === 2));
-                    if (!selected || (!selected.staticSend && !supportedDynamic) || !Array.isArray(vars) || vars.length !== selected.bodyVariableCount) {
-                        return res.status(409).json({error:'Modelo não aprovado, incompatível ou não pertencente à WABA desta loja. Atualize os modelos.'});
+                    if (!canSendCatalogTemplate(selected,expectedCategory,storeId) || !validCatalogVariables(selected,vars)) {
+                        return res.status(409).json({error:'Modelo não aprovado, incompatível, variáveis inválidas ou não pertencente à WABA desta loja. Atualize os modelos.'});
                     }
+                    if(templateName==='velo_momentos_bebidas'&&!['Um bom jogo de futebol','O início do fim de semana','Um encontro com os amigos','Um churrasco de domingo'].includes(vars[0]))return res.status(400).json({error:'Ocasião inválida.'});
+                    validatedCatalogTemplate=selected;
                 } catch (err) {
                     return res.status(err.statusCode || 503).json({error:err.statusCode ? err.message : 'Não foi possível validar o modelo na Meta.'});
                 }
@@ -2621,9 +2622,8 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
 
             const sendMessageToMeta = async (recipientPhone, template, languageCode = 'pt_BR', variables = [], options = {}) => {
                 const allowFailover = storeId !== 'csi' && options.allowFailover !== false; // CSI: somente Cloud API oficial
-                let cleanPhone = String(recipientPhone).replace(/\D/g, '');
-                if (cleanPhone.startsWith('55')) cleanPhone = cleanPhone.substring(2);
-                cleanPhone = `55${cleanPhone}`;
+                const cleanPhone = normalizeWhatsAppReplyRecipient(recipientPhone);
+                if (!cleanPhone) return {ok:false,data:{error:{message:'Destinatário inválido.'}},fallbackUsed:false};
 
                 const fallbackText = `⚠️ *Aviso Velo Delivery*\nMensagem de contingência.\nReferência: [${template}]`;
 
@@ -3159,6 +3159,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                             results.push({ ok: false, quotaReason: reserved.reason });
                             continue;
                         }
+                        if(await isMarketingOptedOut(db,storeId,customer.phone)){results.push({ok:false});continue;}
                         results.push(await sendMessageToMeta(customer.phone, templateName, 'pt_BR', templateVariables, { allowFailover: false }));
                     }
 
@@ -3536,15 +3537,18 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                 if (!safePhone) return res.status(400).json({ success:false, error:'Destinatário inválido: informe DDD e telefone válidos.' });
 
                 // CSI usa exclusivamente a Cloud API; nunca Evolution como fallback.
-                const metaResponse = await sendMessageToMeta(safePhone, templateName, 'pt_BR', templateVariables, { allowFailover: action !== 'send_catalog_template' && storeId !== 'csi' });
+                const blocked=await db.collection('blocked_contacts').doc(storeId+'_'+catalogChatKey(safePhone)).get();
+                if(blocked.exists)return res.status(403).json({error:'Este contato está bloqueado.'});
+                const metaResponse = await sendMessageToMeta(safePhone, templateName, 'pt_BR', templateVariables, { allowFailover: false });
                 
-                if (metaResponse.ok) {
+                if (metaResponse.ok && metaResponse.data?.messages?.[0]?.id) {
                     // Registra a mensagem no banco para aparecer no painel do lojista (agora mostrando as variáveis também)
                     const metaMessageId = metaResponse.data?.messages?.[0]?.id || null;
-                    await db.collection('whatsapp_inbound').add({
+                    try { await db.collection('whatsapp_inbound').add({
                         storeId: storeId,
                         to: safePhone,
-                        text: `[Template Oficial Enviado: ${templateName}]${templateVariables.length > 0 ? ` (Vars: ${templateVariables.join(', ')})` : ''}`,
+                        templateName,
+                        text: renderCatalogBody(validatedCatalogTemplate,templateVariables) || `[Template Oficial Enviado: ${templateName}]`,
                         metaMessageId,
                         deliveryStatus: 'sent',
                         sentAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -3552,10 +3556,10 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                         status: 'sent',
                         direction: 'outbound'
                     });
+                    } catch { return res.status(200).json({success:true,message_id:metaMessageId,tracking_warning:true}); }
                     return res.status(200).json({ success: true, message_id: metaMessageId });
                 } else {
-                    console.error("Erro Meta Template Individual:", metaResponse.data);
-                    return res.status(400).json({ error: 'Falha na Meta ao enviar template', details: metaResponse.data });
+                    return res.status(400).json({ error: String(metaResponse.data?.error?.message || 'Falha na Meta ao enviar template').slice(0,300) });
                 }
             }
             // --- FIM: ENVIAR TEMPLATE INDIVIDUAL ---

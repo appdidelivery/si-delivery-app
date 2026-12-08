@@ -6,8 +6,9 @@ export function normalizeMetaTemplate(t) {
   const components = Array.isArray(t.components) ? t.components : [];
   const body = components.find(c => c.type === 'BODY');
   const vars = placeholders(body?.text);
-  const positional = vars.every(v => /^\d+$/.test(v));
-  const bodyVariableCount = new Set(vars).size;
+  const distinct = [...new Set(vars)];
+  const bodyVariableCount = distinct.length;
+  const positional = bodyVariableCount <= 20 && distinct.every(v => /^[1-9]\d*$/.test(v)) && Array.from({length:bodyVariableCount},(_,i)=>String(i+1)).every(v=>distinct.includes(v));
   const unsupported = !body || !positional || components.some(c => {
     if (c.type === 'BODY') return false;
     if (c.type === 'FOOTER') return placeholders(c.text).length > 0;
@@ -19,7 +20,7 @@ export function normalizeMetaTemplate(t) {
   return {
     id: String(t.id || ''), name: String(t.name || ''), status: String(t.status || ''),
     language: String(t.language || ''), category: String(t.category || ''),
-    bodyVariableCount, unsupported,
+    bodyText: String(body?.text || ''), bodyVariableCount, unsupported,
     staticSend: !unsupported && bodyVariableCount === 0
   };
 }
