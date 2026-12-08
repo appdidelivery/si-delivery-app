@@ -1,3 +1,4 @@
+import {productNicheCopy} from '../lib/productNicheCopy.js';
 import AcaiDistributionPicker from '../components/AcaiDistributionPicker';
 import {acaiDistributionEnabled,DEFAULT_ACAI_DISTRIBUTION,getAcaiDistribution,acaiDistributionName} from '../lib/acaiDistribution.js';
 import { useStore } from '../../src/context/StoreContext';
@@ -14416,7 +14417,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
         </label>
         <input 
             type="text" 
-            placeholder="Ex: hamburguer de costela, heineken gelada..." 
+            placeholder={productNicheCopy(storeStatus,form).search} 
             className="w-full p-4 bg-white rounded-2xl border border-purple-200 outline-none text-sm font-bold focus:ring-2 ring-purple-400 text-slate-700"
             value={termoIA}
             onChange={(e) => setTermoIA(e.target.value)}
@@ -14437,7 +14438,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     <div>
                                         <textarea 
                                             rows="2" 
-                                            placeholder="Breve Descrição do Produto (Ex: Hambúrguer artesanal com blend bovino grelhado...)" 
+                                            placeholder={productNicheCopy(storeStatus,form).description} 
                                             className="w-full p-6 bg-slate-50 rounded-3xl outline-none font-bold border-none focus:ring-2 ring-blue-500 transition-all" 
                                             value={form.description} 
                                             onChange={e => setForm({ ...form, description: e.target.value })}
@@ -14494,16 +14495,16 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                             {/* Exemplo Ruim */}
                                             <div className="bg-white/60 p-4 rounded-2xl border border-red-100">
                                                 <p className="text-[10px] font-black text-red-500 uppercase tracking-widest mb-2">❌ Cadastro Ruim (Invisível)</p>
-                                                <p className="text-sm font-bold text-slate-400 line-through decoration-red-400">Heineken</p>
-                                                <p className="text-xs text-slate-400 mt-1 italic">"Cerveja gelada."</p>
+                                                <p className="text-sm font-bold text-slate-400 line-through decoration-red-400">{productNicheCopy(storeStatus,form).weakTitle}</p>
+                                                <p className="text-xs text-slate-400 mt-1 italic">{productNicheCopy(storeStatus,form).weakDescription}</p>
                                             </div>
                                             
                                             {/* Exemplo Bom */}
                                             <div className="bg-white p-4 rounded-2xl border-2 border-green-400 shadow-md relative overflow-hidden">
                                                 <div className="absolute top-0 right-0 bg-green-500 text-white text-[9px] font-black px-2 py-1 rounded-bl-lg uppercase">Ideal</div>
                                                 <p className="text-[10px] font-black text-green-600 uppercase tracking-widest mb-2">✅ Cadastro Perfeito (Vende muito)</p>
-                                                <p className="text-sm font-black text-slate-800">Cerveja Heineken Long Neck 330ml Gelada</p>
-                                                <p className="text-xs text-slate-600 mt-1 italic font-medium">"Cerveja Premium Puro Malte em garrafa de vidro 330ml. Entregue trincando de gelada na sua porta em minutos."</p>
+                                                <p className="text-sm font-black text-slate-800">{productNicheCopy(storeStatus,form).strongTitle}</p>
+                                                <p className="text-xs text-slate-600 mt-1 italic font-medium">{productNicheCopy(storeStatus,form).strongDescription}</p>
                                             </div>
                                         </div>
                                     </div>
@@ -14583,7 +14584,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     })() && (
                                         <label className="flex items-center gap-3 p-6 bg-cyan-50 rounded-3xl cursor-pointer border border-cyan-100 hover:bg-cyan-100 transition-all h-18 animate-in fade-in zoom-in">
                                             <input type="checkbox" checked={form.isChilled || false} onChange={e => setForm({ ...form, isChilled: e.target.checked })} className="w-6 h-6 accent-cyan-600 cursor-pointer" />
-                                            <span className="font-black text-cyan-800 uppercase tracking-widest text-sm">❄️ Entregar Gelada</span>
+                                            <span className="font-black text-cyan-800 uppercase tracking-widest text-sm">❄️ Entregar {productNicheCopy(storeStatus,form).coldLabel.toLowerCase()}</span>
                                         </label>
                                     )}
                                 </div>
@@ -14642,7 +14643,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     <label className="text-xs font-bold text-slate-400 ml-2">Variações Simples (Separadas por vírgula)</label>
                                     <input 
                                         type="text" 
-                                        placeholder="Ex: Morango, Limão, Maracujá" 
+                                        placeholder={productNicheCopy(storeStatus,form).variations} 
                                         className="w-full p-6 bg-slate-50 rounded-3xl outline-none font-bold border-none mt-1 focus:ring-2 ring-blue-500 transition-all" 
                                         value={form.variations} 
                                         onChange={e => setForm({ ...form, variations: e.target.value })} 
@@ -14657,7 +14658,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         </label>
                                         <input 
                                             type="text" 
-                                            placeholder="Ex: Alface, Tomate, Milho, Maionese" 
+                                            placeholder={productNicheCopy(storeStatus,form).removables} 
                                             className="w-full p-6 bg-red-50 text-red-800 rounded-3xl outline-none font-bold border-none mt-1 focus:ring-2 ring-red-300 transition-all placeholder-red-300" 
                                             value={form.removables || ''} 
                                             onChange={e => setForm({ ...form, removables: e.target.value })} 
@@ -14925,7 +14926,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                             </div>
                                             
                                             {/* Nome do Grupo */}
-                                            <input type="text" placeholder="Nome do Grupo (Ex: Escolha o Molho, Ponto da Carne)" className="w-11/12 p-3 bg-white rounded-xl font-bold border border-slate-100 mb-3 text-sm outline-none focus:ring-2 ring-purple-200" value={cat.name} onChange={(e) => {
+                                            <input type="text" placeholder={productNicheCopy(storeStatus,form).group} className="w-11/12 p-3 bg-white rounded-xl font-bold border border-slate-100 mb-3 text-sm outline-none focus:ring-2 ring-purple-200" value={cat.name} onChange={(e) => {
                                                 const newComps = [...form.complements];
                                                 newComps[catIndex].name = e.target.value;
                                                 setForm(prev => ({ ...prev, complements: newComps }));
@@ -14954,7 +14955,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                             <div className="space-y-2">
                                                 {cat.options.map((opt, optIndex) => (
                                                     <div key={optIndex} className="flex gap-2 items-center">
-                                                        <input type="text" placeholder="Ex: Bacon Extra" className="flex-1 p-3 bg-white rounded-lg text-xs font-bold border border-slate-100 outline-none" value={opt.name} onChange={(e) => {
+                                                        <input type="text" placeholder={productNicheCopy(storeStatus,form).option} className="flex-1 p-3 bg-white rounded-lg text-xs font-bold border border-slate-100 outline-none" value={opt.name} onChange={(e) => {
                                                             const newComps = [...form.complements];
                                                             newComps[catIndex].options[optIndex].name = e.target.value;
                                                             setForm(prev => ({ ...prev, complements: newComps }));
