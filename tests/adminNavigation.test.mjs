@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {buildMenu,groupMenu,searchMenu,normalizeMenuText} from '../src/lib/adminNavigation.js';
+const source=readFileSync(new URL('../src/pages/AdminLegacy.jsx',import.meta.url),'utf8');
+const catalog=source.split('const allNavItems =[')[1].split('];')[0];
+const items=[...catalog.matchAll(/id: '([^']+)', name: '([^']+)'/g)].map(([,id,name])=>({id,name}));
+const menu=buildMenu(items,[{tab:'orders',label:'Histórico de pedidos',keywords:['historico']},{tab:'finance',label:'Pagamento',keywords:['pix']}],()=>true,()=>true,true);
+test('todos os módulos existentes aparecem uma única vez nos grupos',()=>{assert.equal(items.length,22);assert.equal(groupMenu(menu.primary).flatMap(g=>g.items).length,items.length);assert.equal(new Set(groupMenu(menu.primary).flatMap(g=>g.items.map(x=>x.id))).size,items.length);for(const item of items)assert.ok(searchMenu(menu,item.name).some(x=>x.tab===item.id));});
+test('pedidos, singular, acentos e termos compostos',()=>{assert.equal(searchMenu(menu,'Pedidos')[0].tab,'orders');assert.equal(searchMenu(menu,'PEDIDO')[0].tab,'orders');assert.ok(searchMenu(menu,'anuncios').some(x=>x.tab==='meta_ads'));assert.ok(searchMenu(menu,'google meu negocio').some(x=>x.tab==='google_business'));assert.equal(normalizeMenuText('  Integrações '),'integracoes');assert.equal(searchMenu(menu,'zzzz').length,0);});
+test('permissões, plano e controle de insumos',()=>{const restricted=buildMenu(items,[{tab:'finance',label:'Pagamento',keywords:['pix']}],id=>id!=='finance',id=>id!=='orders',false);assert.ok(!restricted.primary.some(x=>x.id==='ingredients'||x.id==='finance'));assert.ok(searchMenu(restricted,'pix').every(x=>x.tab!=='finance'));assert.ok(searchMenu(restricted,'Pedidos')[0].locked);});
+test('módulos futuros não desaparecem',()=>{assert.equal(groupMenu([{id:'future'}])[0].items[0].id,'future');});

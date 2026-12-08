@@ -4,6 +4,8 @@ import {acaiDistributionEnabled,DEFAULT_ACAI_DISTRIBUTION,getAcaiDistribution,ac
 import { useStore } from '../../src/context/StoreContext';
 import React, { useState, useEffect } from 'react';
 import MultiStoreSwitcher from '../components/MultiStoreSwitcher';
+import AdminNavigation from '../components/AdminNavigation';
+import {buildMenu} from '../lib/adminNavigation.js';
 import { applyStoreBranding } from '../utils/storeBranding';
 import WhatsAppTemplateCatalog from '../components/WhatsAppTemplateCatalog';
 import ProductSalesReport from '../components/ProductSalesReport';
@@ -718,9 +720,7 @@ const [magicPromoDesc, setMagicPromoDesc] = useState('');
     const [googleMetrics, setGoogleMetrics] = useState(null);
     const [dataFuelPeriod, setDataFuelPeriod] = useState(30); // <-- NOVO ESTADO DE FILTRO DE DATA
     const [isSyncingGoogle, setIsSyncingGoogle] = useState(false);
-    const [globalSearchText, setGlobalSearchText] = useState('');
     const [showMarketSettings, setShowMarketSettings] = useState(false);
-    const [isGlobalSearchFocused, setIsGlobalSearchFocused] = useState(false);
 
     // Faz os botões do GA4 e GMB serem clicados sozinhos quando a data mudar
     useEffect(() => {
@@ -759,10 +759,6 @@ const [magicPromoDesc, setMagicPromoDesc] = useState('');
         { keywords: ['pixel', 'google analytics', 'ga4', 'gtm', 'facebook', 'ads'], tab: 'integrations', label: 'Pixel e Google Analytics', icon: <FaTags size={16}/> }
     ];
 
-    const filteredGlobalFeatures = globalSearchText.trim() === '' ? [] : systemFeatures.filter(f => 
-        f.label.toLowerCase().includes(globalSearchText.toLowerCase()) || 
-        f.keywords.some(k => k.includes(globalSearchText.toLowerCase()))
-    );
 // Lista de Banners Educacionais (Focados em Google Meu Negócio / Marketing)
 const educationalBanners = [
         {
@@ -5130,185 +5126,43 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
     }
 
     return (
-        <div className="flex min-h-screen bg-slate-50 font-sans text-slate-800">
+        <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-800">
             {showMarketSettings && (
                 <Suspense fallback={<LoadingTab />}>
                     <MarketCatalogSettings store={{ ...storeStatus, id: storeId, slug: storeId }} onClose={() => setShowMarketSettings(false)} />
                 </Suspense>
             )}
-            <aside className="w-64 bg-white border-r border-slate-100 p-6 hidden lg:flex flex-col sticky top-0 h-screen">
-                <div className="flex flex-col items-center mb-6">
-                    <img src={storeStatus.storeLogoUrl} className="h-16 w-16 rounded-full border-4 border-blue-50 mb-4 object-cover" onError={(e) => e.target.src = "https://cdn-icons-png.flaticon.com/512/606/606197.png"} />
-                    <p className="text-[10px] font-bold text-blue-600 uppercase text-center">{storeStatus.name}</p>
-                    {storeStatus.slogan && <p className="text-[9px] text-slate-400 font-medium text-center mt-1">{storeStatus.slogan}</p>}
-                </div>
-
-                {/* Seletor abaixo da identidade da loja; preserva os demais tenants. */}
-                {(['lovepicados', 'xisdale'].includes(window.location.hostname.toLowerCase().split('.')[0]) || ['monteverde.mercadomv.com.br', 'sacogrande.mercadomv.com.br'].includes(window.location.hostname.toLowerCase())) && (
-                    <div className="mb-5 w-full">
-                        <MultiStoreSwitcher currentStoreId={storeId} />
-                    </div>
-                )}
-
-                {/* --- BARRA DE BUSCA GLOBAL (MENU LATERAL) --- */}
-                <div className="relative mb-6 z-100">
-                    <div className={`flex items-center bg-slate-50 rounded-xl border transition-all ${isGlobalSearchFocused ? 'border-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.1)]' : 'border-slate-200 hover:border-slate-300'}`}>
-                        <Search className={`ml-3 shrink-0 ${isGlobalSearchFocused ? 'text-blue-500' : 'text-slate-400'}`} size={16} />
-                        <input 
-                            type="text" 
-                            placeholder="Buscar funcionalidade..." 
-                            className="w-full py-3 pl-2 pr-8 bg-transparent text-xs font-bold text-slate-700 outline-none placeholder-slate-400"
-                            value={globalSearchText}
-                            onChange={(e) => setGlobalSearchText(e.target.value)}
-                            onFocus={() => setIsGlobalSearchFocused(true)}
-                            onBlur={() => setTimeout(() => setIsGlobalSearchFocused(false), 200)}
-                        />
-                        {globalSearchText && (
-                            <button onClick={() => setGlobalSearchText('')} className="absolute right-2 text-slate-400 hover:text-red-500 p-1">
-                                <X size={14} />
-                            </button>
-                        )}
-                    </div>
-
-                    {/* DROPDOWN DE RESULTADOS (FLUTUANTE) */}
-                    {globalSearchText.trim() !== '' && isGlobalSearchFocused && (
-                        <div className="absolute top-full left-0 w-70 mt-2 bg-white rounded-2xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] border border-slate-100 overflow-hidden max-h-[50vh] overflow-y-auto custom-scrollbar animate-in fade-in slide-in-from-top-2">
-                            {filteredGlobalFeatures.length > 0 ? (
-                                <div className="p-2">
-                                    <p className="text-[9px] font-black uppercase text-slate-400 tracking-widest px-3 py-2">Sugestões Velo</p>
-                                    {filteredGlobalFeatures.map((feat, idx) => (
-                                        <button 
-                                            key={idx}
-                                            onClick={() => {
-                                                setActiveTab(feat.tab);
-                                                if (feat.openMarket) setShowMarketSettings(true);
-                                                setGlobalSearchText('');
-                                                setIsGlobalSearchFocused(false);
-                                            }}
-                                            className="w-full flex items-center justify-between p-2.5 hover:bg-blue-50 rounded-xl transition-all group text-left"
-                                        >
-                                            <div className="flex items-center gap-3 truncate">
-                                                <div className="bg-slate-100 text-slate-500 group-hover:bg-blue-600 group-hover:text-white p-1.5 rounded-lg transition-colors shrink-0">
-                                                    {feat.icon}
-                                                </div>
-                                                <span className="font-bold text-xs text-slate-700 group-hover:text-blue-900 truncate">{feat.label}</span>
-                                            </div>
-                                        </button>
-                                    ))}
-                                </div>
-                            ) : (
-                                <div className="p-6 text-center flex flex-col items-center">
-                                    <Search size={24} className="text-slate-200 mb-2" />
-                                    <p className="text-xs font-bold text-slate-500">Nada encontrado.</p>
-                                </div>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-               <nav className="space-y-1 flex-1 overflow-y-auto no-scrollbar pb-4">
-    {allNavItems
-        .filter(item => item.id !== 'ingredients' || settings?.enableIngredientsControl)
-        .filter(item => hasPermission(item.id)) // Filtro de permissão do funcionário
-        .map(item => {
-        const badgeCount = getBadgeCount(item.id);
-        const isManual = item.id === 'manual';
-        const isGoogle = item.id === 'google_business'; // <-- IDENTIFICA O BOTÃO DO GOOGLE
-        const isLockedByPlan = !hasFeatureAccess(item.id);
-
-        return (
-            <button 
-                key={item.id} 
-                onClick={() => {
-                    if (isLockedByPlan) {
-                        setUpgradeModalFeature(item.name); // Abre modal de Upgrade
-                    } else {
-                        setActiveTab(item.id);
-                    }
-                }} 
-                className={`w-full flex items-center justify-between p-4 rounded-2xl font-bold text-[10px] uppercase tracking-widest transition-all duration-300 relative ${
-                    isManual && !isLockedByPlan
-                    ? 'bg-blue-600 text-white shadow-xl hover:bg-blue-700 hover:-translate-y-1 my-3' 
-                    : activeTab === item.id 
-                        ? (isGoogle 
-                            ? 'bg-white text-slate-900 border border-slate-100 shadow-[0_0_20px_rgba(66,133,244,0.25)] relative overflow-hidden z-10 scale-[1.02]' // GOOGLE ATIVO (Brilho Azul + Branco Moderno)
-                            : 'bg-blue-600 text-white shadow-lg') // OUTROS ATIVOS
-                        : isLockedByPlan
-                            ? 'text-slate-400 bg-slate-100/50 hover:bg-slate-200 cursor-not-allowed opacity-80'
-                            : (isGoogle
-                                ? 'bg-white text-slate-700 border border-slate-200 shadow-sm hover:border-blue-300 hover:shadow-md my-1' // GOOGLE INATIVO (Destacado do fundo cinza)
-                                : 'text-slate-500 hover:bg-slate-50') // OUTROS INATIVOS
-                }`}
+            <header className="sticky top-0 z-40 flex min-h-[60px] items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 shadow-sm" style={{paddingTop:'max(8px, env(safe-area-inset-top, 0px))'}}>
+                <button type="button" aria-label="Abrir menu de funcionalidades" aria-expanded={isMobileMenuOpen} aria-controls="velo-admin-navigation" onClick={()=>setIsMobileMenuOpen(true)} className="flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700">
+                    <Menu size={22}/> Menu
+                </button>
+                <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-slate-500">{storeStatus.name}</p><p className="truncate text-sm font-black text-slate-900">{allNavItems.find(item=>item.id===activeTab)?.name || 'Painel'}</p></div>
+                <button type="button" onClick={()=>setIsUpdateModalOpen(true)} className="hidden sm:flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold text-blue-600 hover:bg-blue-50"><RefreshCw size={16}/> Atualizar painel</button>
+            </header>
+            {isMobileMenuOpen && <AdminNavigation
+                menu={buildMenu(allNavItems,systemFeatures,hasPermission,hasFeatureAccess,settings?.enableIngredientsControl)}
+                activeTab={activeTab}
+                onSelect={item=>{
+                    setIsMobileMenuOpen(false);
+                    if(!hasPermission(item.tab)||(item.tab==='ingredients'&&!settings?.enableIngredientsControl))return;
+                    if(!hasFeatureAccess(item.tab)){setUpgradeModalFeature(allNavItems.find(nav=>nav.id===item.tab)?.name||item.label);return;}
+                    setActiveTab(item.tab);
+                    if(item.openMarket)setShowMarketSettings(true);
+                }}
+                onClose={()=>setIsMobileMenuOpen(false)}
+                getBadgeCount={getBadgeCount}
+                storeName={storeStatus.name}
+                storeLogo={storeStatus.storeLogoUrl}
+                storeUrl={storeId?`https://${storeId}.velodelivery.com.br`:undefined}
+                version={systemUpdate.version}
+                onUpdate={()=>setIsUpdateModalOpen(true)}
+                onLogout={handleLogout}
+                user={auth.currentUser}
             >
-                {/* Efeito Moderno Google 2026: Barra lateral multi-colorida quando ativo */}
-                {isGoogle && activeTab === item.id && (
-                    <div className="absolute top-0 left-0 w-1.5 h-full bg-linear-to-b from-blue-500 via-red-500 to-yellow-400 rounded-l-2xl"></div>
-                )}
+                {(['lovepicados','xisdale'].includes(window.location.hostname.toLowerCase().split('.')[0])||['monteverde.mercadomv.com.br','sacogrande.mercadomv.com.br'].includes(window.location.hostname.toLowerCase()))&&<div className="mb-3 rounded-xl bg-slate-50 p-3"><MultiStoreSwitcher currentStoreId={storeId}/></div>}
+            </AdminNavigation>}
 
-                <div className="flex items-center gap-3 text-left overflow-hidden w-full relative z-10">
-                    <div className="shrink-0">
-                        {/* Força o ícone do Google a manter a cor original mesmo quando o botão está ativo */}
-                        {isGoogle ? <FaGoogle size={18} className="text-blue-500 drop-shadow-sm" /> : item.icon}
-                    </div>
-                    <span className="truncate whitespace-nowrap">{item.name}</span>
-                </div>
-                
-                {isLockedByPlan ? (
-                    <div className="bg-slate-200 text-slate-500 p-1.5 rounded-lg shrink-0 relative z-10">
-                        <Lock size={14} />
-                    </div>
-                ) : badgeCount > 0 ? (
-                    <span className="bg-red-500 text-white w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black animate-pulse shadow-md shrink-0 relative z-10">
-                        {badgeCount > 99 ? '99+' : badgeCount}
-                    </span>
-                ) : null}
-            </button>
-        );
-    })}
-</nav>
-                {/* Versão do App na barra lateral do desktop */}
-                {/* Versão do App na barra lateral do desktop */}
-                <div className="mt-4 flex flex-col items-center gap-2">
-                    <div className="text-[9px] font-medium text-slate-400 text-center">Veloapp · {systemUpdate.version}</div>
-                    <button onClick={() => setIsUpdateModalOpen(true)} className="flex items-center gap-1 text-[9px] font-bold text-blue-500 hover:text-blue-600 bg-blue-50 px-3 py-1.5 rounded-full transition-all">
-                        <RefreshCw size={10} /> Atualizar Painel
-                    </button>
-                </div>
-                <div className="mt-auto pt-4 flex flex-col gap-2"> {/* Empurra para o fundo */}
-                    {storeId && (
-                        <a 
-                            href={`https://${storeId}.velodelivery.com.br`} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="w-full flex items-center justify-center gap-2 p-4 bg-blue-50 text-blue-600 rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-blue-100 transition-all"
-                        >
-                            <ExternalLink size={16} /> Ver Loja Online
-                        </a>
-                    )}
-                    
-                    {/* IDENTIFICADOR DO USUÁRIO LOGADO */}
-                    <div className="w-full flex items-center justify-between bg-white p-3 rounded-2xl border border-slate-200 mt-2 shadow-sm">
-                        <div className="flex items-center gap-3 overflow-hidden">
-                            <div className="w-8 h-8 bg-slate-900 text-white rounded-full flex items-center justify-center font-black text-xs shrink-0">
-                                {auth.currentUser?.displayName ? auth.currentUser.displayName.charAt(0).toUpperCase() : (auth.currentUser?.email ? auth.currentUser.email.charAt(0).toUpperCase() : 'U')}
-                            </div>
-                            <div className="flex flex-col truncate">
-                                <span className="text-[10px] font-black text-slate-800 uppercase truncate" title={auth.currentUser?.displayName || 'Usuário'}>
-                                    {auth.currentUser?.displayName || 'Usuário'}
-                                </span>
-                                <span className="text-[9px] font-bold text-slate-400 truncate" title={auth.currentUser?.email}>
-                                    {auth.currentUser?.email}
-                                </span>
-                            </div>
-                        </div>
-                        <button onClick={handleLogout} className="p-2 text-red-500 hover:bg-red-50 hover:text-red-600 rounded-xl transition-all shrink-0" title="Sair do Sistema">
-                            <LogOut size={16} />
-                        </button>
-                    </div>
-                </div>
-            </aside>
-
-               <main className="flex-1 p-4 md:p-6 lg:p-12 overflow-y-auto pb-28 lg:pb-12 w-full max-w-[100vw] overflow-x-hidden">
+               <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-8 overflow-y-auto pb-28 lg:pb-12 w-full max-w-full overflow-x-hidden">
                     {storeId && (
                     <div className="lg:hidden mb-6">
                         <a 
@@ -13967,7 +13821,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                         return (
                             <button 
                                 key={item.id} 
-                                onClick={() => { setActiveTab(item.id); setIsMobileMenuOpen(false); }} 
+                                onClick={() => { if (!hasFeatureAccess(item.id)) { setUpgradeModalFeature(allNavItems.find(nav=>nav.id===item.id)?.name||item.name); return; } setActiveTab(item.id); setIsMobileMenuOpen(false); }} 
                                 className={`flex flex-col items-center justify-center p-2 rounded-xl transition-all ${isActive ? 'text-blue-600' : 'text-slate-500'}`}
                             >
                                 <div className="relative">
@@ -13989,7 +13843,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 
                     {/* BOTÃO MENU (Abre Gaveta) */}
                     <button 
-                        onClick={() => setIsMobileMenuOpen(true)} 
+                        onClick={() => setIsMobileMenuOpen(true)} aria-label="Abrir menu" aria-expanded={isMobileMenuOpen} aria-controls="velo-admin-navigation"
                         className={`flex flex-col items-center justify-center p-2 rounded-xl text-slate-500 hover:text-slate-800 transition-all ${isMobileMenuOpen ? 'bg-slate-100 text-slate-800' : ''}`}
                     >
                         <div className="relative mb-0.5">
@@ -14005,133 +13859,6 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                     </button>
                 </div>
             </nav>
-
-            {/* GAVETA DO MENU MOBILE (BOTTOM SHEET) */}
-            <AnimatePresence>
-                {isMobileMenuOpen && (
-                    <>
-                        {/* Overlay escuro */}
-                        <motion.div 
-                            initial={{ opacity: 0 }} 
-                            animate={{ opacity: 1 }} 
-                            exit={{ opacity: 0 }} 
-                            onClick={() => setIsMobileMenuOpen(false)}
-                            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-45 lg:hidden"
-                        />
-
-                        {/* Painel que sobe */}
-                        <motion.div 
-                            initial={{ y: '100%' }} 
-                            animate={{ y: 0 }} 
-                            exit={{ y: '100%' }}
-                            transition={{ type: "spring", damping: 25, stiffness: 200 }}
-                            className="fixed bottom-0 left-0 right-0 bg-white rounded-t-[2.5rem] z-50 lg:hidden max-h-[85vh] flex flex-col shadow-[0_-20px_40px_rgba(0,0,0,0.15)] pb-safe"
-                        >
-                            {/* Puxador (Tracejadinho no topo) */}
-                            <div className="w-full flex justify-center pt-4 pb-2" onTouchStart={() => setIsMobileMenuOpen(false)}>
-                                <div className="w-12 h-1.5 bg-slate-200 rounded-full"></div>
-                            </div>
-                            
-                            <div className="flex justify-between items-center px-6 pb-2 border-b border-slate-100">
-                                <h3 className="font-black text-xl italic uppercase text-slate-800">Menu Principal</h3>
-                                <button onClick={() => setIsMobileMenuOpen(false)} className="bg-slate-100 p-2 rounded-full text-slate-500"><X size={16}/></button>
-                            </div>
-
-                            <div className="overflow-y-auto p-4 custom-scrollbar flex-1 mb-20 space-y-2">
-                                {/* Marca e alternância dentro do menu mobile. */}
-                                {(['lovepicados', 'xisdale'].includes(window.location.hostname.toLowerCase().split('.')[0]) || ['monteverde.mercadomv.com.br', 'sacogrande.mercadomv.com.br'].includes(window.location.hostname.toLowerCase())) && (
-                                    <div className="mb-4 rounded-2xl border border-slate-100 bg-slate-50 p-3">
-                                        <div className="mb-3 flex items-center gap-3">
-                                            <img src={storeStatus.storeLogoUrl} alt="" className="h-11 w-11 rounded-full border-2 border-white object-cover shadow-sm" />
-                                            <div className="min-w-0">
-                                                <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">Loja atual</p>
-                                                <p className="truncate text-sm font-black text-slate-900">{storeStatus.name}</p>
-                                            </div>
-                                        </div>
-                                        <MultiStoreSwitcher currentStoreId={storeId} />
-                                    </div>
-                                )}
-                                {allNavItems
-                                    .filter(item => item.id !== 'ingredients' || settings?.enableIngredientsControl)
-                                    .filter(item => hasPermission(item.id))
-                                    .map(item => {
-                                        const badgeCount = getBadgeCount(item.id);
-                                        const isLockedByPlan = !hasFeatureAccess(item.id);
-
-                                        return (
-                                            <button 
-                                                key={item.id} 
-                                                onClick={() => {
-                                                    if (isLockedByPlan) {
-                                                        setUpgradeModalFeature(item.name);
-                                                    } else {
-                                                        setActiveTab(item.id);
-                                                        setIsMobileMenuOpen(false);
-                                                    }
-                                                }} 
-                                                className={`w-full flex items-center justify-between p-4 rounded-2xl font-bold text-xs uppercase tracking-widest transition-all ${
-                                                    activeTab === item.id 
-                                                    ? 'bg-blue-50 text-blue-700 border border-blue-200' 
-                                                    : isLockedByPlan
-                                                        ? 'bg-slate-50 text-slate-400 opacity-60'
-                                                        : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-100'
-                                                }`}
-                                            >
-                                                <div className="flex items-center gap-3">
-                                                    <div className={`p-2 rounded-xl ${activeTab === item.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                                                        {item.icon}
-                                                    </div>
-                                                    {item.name}
-                                                </div>
-                                                
-                                                {isLockedByPlan ? (
-                                                    <Lock size={14} className="text-slate-400"/>
-                                                ) : badgeCount > 0 && (
-                                                    <span className="bg-red-500 text-white px-2 py-0.5 rounded-full text-[10px] font-black shadow-md">
-                                                        {badgeCount > 99 ? '99+' : badgeCount} Novo
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                })}
-
-                                <div className="mt-6 border-t border-slate-200 pt-6 px-2 space-y-4">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 bg-slate-900 text-white rounded-full flex items-center justify-center font-black text-sm">
-                                            {auth.currentUser?.displayName ? auth.currentUser.displayName.charAt(0).toUpperCase() : 'U'}
-                                        </div>
-                                        <div className="flex flex-col flex-1 truncate">
-                                            <span className="text-xs font-black text-slate-800 uppercase truncate">
-                                                {auth.currentUser?.displayName || 'Usuário'}
-                                            </span>
-                                            <span className="text-[10px] font-bold text-slate-400 truncate">
-                                                {auth.currentUser?.email}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    
-                                    <div className="grid grid-cols-2 gap-3 mt-4">
-                                        <a 
-                                            href={`https://${storeId}.velodelivery.com.br`} 
-                                            target="_blank" 
-                                            rel="noopener noreferrer"
-                                            className="bg-blue-600 text-white p-3 rounded-xl font-black text-[10px] uppercase tracking-widest text-center flex items-center justify-center gap-1 shadow-md active:scale-95"
-                                        >
-                                            <ExternalLink size={12} /> Ver Loja
-                                        </a>
-                                        <button 
-                                            onClick={handleLogout} 
-                                            className="bg-red-50 text-red-600 p-3 rounded-xl font-black text-[10px] uppercase tracking-widest text-center flex items-center justify-center gap-1 active:scale-95"
-                                        >
-                                            <LogOut size={12} /> Sair
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </motion.div>
-                    </>
-                )}
-            </AnimatePresence>
 
             {/* MODAIS (CÓDIGO MANTIDO IGUAL AO SEU) */}
            <AnimatePresence>
