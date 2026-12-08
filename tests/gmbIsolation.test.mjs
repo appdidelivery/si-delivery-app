@@ -6,7 +6,9 @@ const fixture={stores:{luisa:{ownerUid:'a'},other:{ownerUid:'b'}},users:{team:{s
 const db={collection:c=>({doc:id=>({get:async()=>({exists:!!fixture[c]?.[id],data:()=>fixture[c]?.[id]})})})};
 test('merchant only accesses own store and cannot discover or rebind',async()=>{
   assert.equal(await gmbRole(db,{uid:'a'},'luisa'),'merchant');
-  assert.equal(await gmbRole(db,{uid:'team'},'luisa'),'merchant');
+  await assert.rejects(gmbRole(db,{uid:'team'},'luisa'),{statusCode:403});
+  assert.equal(await gmbRole(db,{uid:'team',storeId:'luisa',role:'admin'},'luisa'),'merchant');
+  await assert.rejects(gmbRole(db,{uid:'team',storeId:'luisa',role:'admin'},'other'),{statusCode:403});
   await assert.rejects(gmbRole(db,{uid:'a'},'other'),{statusCode:403});
   await assert.rejects(gmbRole(db,{uid:'a',admin:true},'other'),{statusCode:403});
   assert.throws(()=>requireGmbSuperadmin('merchant'),{statusCode:403});

@@ -14,8 +14,9 @@ export async function gmbRole(db,user,storeId) {
   const owner=store.data()||{};
   const email=String(user.email||'').trim().toLowerCase();
   if (owner.ownerUid===user.uid || (user.email_verified===true && email && email===String(owner.ownerEmail||owner.email||'').trim().toLowerCase())) return 'merchant';
-  const profile=(await db.collection('users').doc(user.uid).get()).data()||{};
-  if (profile.storeId===storeId && ['admin','owner'].includes(profile.role)) return 'merchant';
+  // Only signed Firebase claims may delegate store administration. A users document
+  // potentially writable by the client is not a source of authorization.
+  if (user.storeId===storeId && ['admin','owner'].includes(user.role)) return 'merchant';
   throw failGmb('Acesso à loja negado.');
 }
 export function requireGmbSuperadmin(role) {
