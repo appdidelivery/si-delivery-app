@@ -1,3 +1,5 @@
+import AcaiDistributionPicker from '../components/AcaiDistributionPicker';
+import {acaiDistributionEnabled,DEFAULT_ACAI_DISTRIBUTION,getAcaiDistribution,acaiDistributionName,cartLineKey,sameProductQuantity} from '../lib/acaiDistribution.js';
 import { initMetaPixel, trackMetaEvent, trackMetaPurchase, getMetaContext } from '../utils/metaPixel.js';
 import { getGoogleTrackingConfig, trackGooglePurchase } from '../utils/googlePurchase.js';
 import { buildBeginCheckoutPayload, buildAddToCartPayload } from '../utils/checkoutTracking.js';
@@ -368,6 +370,7 @@ export default function Home() {
   const [weightInputUnit, setWeightInputUnit] = useState('g');
   const [weightError, setWeightError] = useState('');
   const [isFullscreenMedia, setIsFullscreenMedia] = useState(false); // NOVO: Controle da tela cheia
+  const [selectedAcaiDistribution,setSelectedAcaiDistribution]=useState(DEFAULT_ACAI_DISTRIBUTION);
   const [selectedOptions, setSelectedOptions] = useState({}); 
   const [itemObservation, setItemObservation] = useState('');
 
@@ -394,6 +397,7 @@ export default function Home() {
   const handleOpenProduct = async (p) => {
       setSelectedProduct(p);
       setSelectedOptions({});
+      setSelectedAcaiDistribution(DEFAULT_ACAI_DISTRIBUTION);
       setItemObservation('');
       setSelectedVariation(''); 
       setSelectedRemovals([]); 
@@ -575,7 +579,8 @@ export default function Home() {
           }
       }
       
-      const customId = `${selectedProduct.id}-${btoa(JSON.stringify(selectedOptions))}-${selectedVariation}-${selectedRemovals.join('-')}`;
+      const acaiChoice=acaiDistributionEnabled(storeSettings,selectedProduct)?getAcaiDistribution(selectedAcaiDistribution):null;
+      const customId = `${selectedProduct.id}-${acaiChoice?encodeURIComponent(JSON.stringify(selectedOptions)):btoa(JSON.stringify(selectedOptions))}-${selectedVariation}-${selectedRemovals.join('-')}${acaiChoice?'-acai-'+acaiChoice.id:''}`;
       const optionsText = Object.values(selectedOptions).flat().map(o => o.quantity > 1 ? `${o.quantity}x ${o.name}` : o.name).join(', ');
 
       // Concatena a Variação Simples + Nome + Complementos
@@ -583,10 +588,12 @@ export default function Home() {
       if (selectedVariation) cartName += ` - Sabor/Tipo: ${selectedVariation}`;
       if (optionsText) cartName += ` (${optionsText})`;
       if (selectedRemovals.length > 0) cartName += ` (Sem: ${selectedRemovals.join(', ')})`;
+      if(acaiChoice)cartName=acaiDistributionName(cartName,acaiChoice.id);
       
       const itemToAdd = {
           ...selectedProduct,
           cartItemId: customId,
+          ...(acaiChoice?{acaiDistribution:acaiChoice.id,acaiDistributionLabel:acaiChoice.label}:{}),
           name: cartName,
           observation: itemObservation,
           price: calculateModalTotal() 
@@ -2053,6 +2060,7 @@ export default function Home() {
   };
   // --- FIM: TRAVA DE HORÁRIO EM TEMPO REAL ---
   const addToCart = (p, quantity = 1, isUpsell = false, confirmedWeight = false) => {
+    if (acaiDistributionEnabled(storeSettings,p) && !getAcaiDistribution(p.acaiDistribution)) {handleOpenProduct(p);return;}
     if (isWeightedProduct(p) && !confirmedWeight) {
       setWeightProduct(p);
       setWeightInput(String(getMinWeightGrams(p)));
@@ -2076,7 +2084,7 @@ export default function Home() {
     }
 
     setCart(prev => {
-      const existingItem = prev.find(i => i.id === p.id);
+      const existingItem = prev.find(i => cartLineKey(i) === cartLineKey(p));
       let newQuantity = Number(quantity);
 
       if (existingItem) {
@@ -2089,7 +2097,7 @@ export default function Home() {
         }
       }
 
-      if (p.stock !== undefined && (newQuantity > Number(p.stock))) {
+      if (p.stock !== undefined && (sameProductQuantity(prev,p.id)+Number(quantity) > Number(p.stock))) {
               alert(`⚠️ Desculpe, só temos ${isWeightedProduct(p) ? formatWeight(Number(p.stock)) : `${p.stock} unidades`} de ${p.name} disponíveis no momento.`);
               return prev; 
           }
@@ -2128,7 +2136,7 @@ export default function Home() {
           // =======================================================================
           
           // 1. PRIMEIRO: Calculamos o preço final (A CORREÇÃO ESTÁ AQUI)
-      const finalPricePerUnit = getPriceWithQuantityDiscount(p, newQuantity);
+      const finalPricePerUnit = getAcaiDistribution(p.acaiDistribution)?Number(p.price):getPriceWithQuantityDiscount(p, newQuantity);
 
       // 2. SEGUNDO: Disparamos os Pixels (Agora a variável finalPricePerUnit já existe!)
       if (window.fbq) { 
@@ -2142,7 +2150,7 @@ export default function Home() {
 
       // 3. TERCEIRO: Atualizamos o carrinho marcando a flag do Upsell
       if (existingItem) {
-          return prev.map(i => i.id === p.id ? { ...i, quantity: newQuantity, price: finalPricePerUnit, catalogBasePrice: Number(p.price), promotionOriginalPrice: Number(p.promotionOriginalPrice ?? p.promotionalPrice), promotionStartAt: p.promotionStartAt || '', promotionEndAt: p.promotionEndAt || '', isUpsell: i.isUpsell || isUpsell } : i);
+          return prev.map(i => cartLineKey(i) === cartLineKey(p) ? { ...i, quantity: newQuantity, price: finalPricePerUnit, catalogBasePrice: Number(p.price), promotionOriginalPrice: Number(p.promotionOriginalPrice ?? p.promotionalPrice), promotionStartAt: p.promotionStartAt || '', promotionEndAt: p.promotionEndAt || '', isUpsell: i.isUpsell || isUpsell } : i);
       } else {
           return [...prev, { ...p, quantity: newQuantity, price: finalPricePerUnit, catalogBasePrice: Number(p.price), isUpsell, promotionWasActiveAtAdd: effectivePromoPrice(p) > 0 }];
       }
@@ -2158,14 +2166,14 @@ export default function Home() {
     draftOrderIdRef.current = null; // Limpa o rascunho de pedido
     setCart(prevCart => {
         return prevCart.map(item => {
-            if (item.id === productId) {
+            if (cartLineKey(item) === productId) {
                 const newQuantity = Math.round((Number(item.quantity) + Number(amount)) * 1000) / 1000;
                 if (newQuantity <= 0 || (isWeightedProduct(item) && Math.round(newQuantity * 1000) < getMinWeightGrams(item))) return null;
 
-                const productOriginal = products.find(p => p.id === productId);
+                const productOriginal = products.find(p => p.id === item.id);
 
                 if (amount > 0 && productOriginal && productOriginal.stock !== undefined) {
-                    if (newQuantity > Number(productOriginal.stock)) {
+                    if (sameProductQuantity(prevCart,item.id)+Number(amount) > Number(productOriginal.stock)) {
                         alert(`⚠️ Limite atingido! Temos apenas ${isWeightedProduct(productOriginal) ? formatWeight(Number(productOriginal.stock)) : `${productOriginal.stock} unidades`} de ${productOriginal.name}.`);
                         return item; 
                     }
@@ -2203,7 +2211,7 @@ export default function Home() {
                 }
                 // =======================================================================
 
-                const priceWithDiscount = productOriginal ? getPriceWithQuantityDiscount(productOriginal, newQuantity) : item.price;
+                const priceWithDiscount = getAcaiDistribution(item.acaiDistribution)?item.price:productOriginal ? getPriceWithQuantityDiscount(productOriginal, newQuantity) : item.price;
                 return { ...item, quantity: newQuantity, price: priceWithDiscount };
             }
             return item;
@@ -2213,7 +2221,7 @@ export default function Home() {
 
   const removeFromCart = (pid) => {
       draftOrderIdRef.current = null; // Limpa o rascunho de pedido
-      setCart(p => p.filter(i => i.id !== pid));
+      setCart(p => p.filter(i => cartLineKey(i) !== pid));
   };
 
   const subtotal = cart.reduce((acc, i) => acc + (Number(i.price || 0) * Number(i.quantity || 0)), 0);
@@ -3081,6 +3089,7 @@ upsellAmount: upsellTotal, // Mantido por retrocompatibilidade com painéis anti
         if (productFromUrl) {
             setSelectedProduct(productFromUrl); // Abre o modal
             setSelectedOptions({});
+      setSelectedAcaiDistribution(DEFAULT_ACAI_DISTRIBUTION);
             setItemObservation('');
         } else {
             // BUSCA DE RESGATE (FALLBACK): Se o produto não estiver na primeira página da vitrine (Infinite Scroll),
@@ -3094,6 +3103,7 @@ upsellAmount: upsellTotal, // Mantido por retrocompatibilidade com painéis anti
                     if (docSnap.exists() && docSnap.data().storeId === storeId) {
                         setSelectedProduct({ id: docSnap.id, ...docSnap.data() });
                         setSelectedOptions({});
+      setSelectedAcaiDistribution(DEFAULT_ACAI_DISTRIBUTION);
                         setItemObservation('');
                         return;
                     }
@@ -3109,6 +3119,7 @@ upsellAmount: upsellTotal, // Mantido por retrocompatibilidade com painéis anti
                     if (foundBySlug) {
                         setSelectedProduct(foundBySlug);
                         setSelectedOptions({});
+      setSelectedAcaiDistribution(DEFAULT_ACAI_DISTRIBUTION);
                         setItemObservation('');
                     } else {
                         // Se realmente não existe no banco (foi excluído de verdade), usa o React Router para atualizar o estado e matar o loop
@@ -4509,8 +4520,8 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
                                 </span>
                             ) : (
                                 <>
-                                    <button aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => updateQuantity(item.id, isWeightedProduct(item) ? -(getWeightStepGrams(item) / 1000) : -1)} className="p-1"><Minus size={16}/></button><span className="text-xs whitespace-nowrap">{formatCartQuantity(item)}</span><button aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => updateQuantity(item.id, isWeightedProduct(item) ? getWeightStepGrams(item) / 1000 : 1)} className="p-1"><Plus size={16}/></button>
-                                    <button onClick={() => removeFromCart(item.id)} className="p-1 text-red-500"><Trash2 size={16}/></button>
+                                    <button aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => updateQuantity(cartLineKey(item), isWeightedProduct(item) ? -(getWeightStepGrams(item) / 1000) : -1)} className="p-1"><Minus size={16}/></button><span className="text-xs whitespace-nowrap">{formatCartQuantity(item)}</span><button aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => updateQuantity(cartLineKey(item), isWeightedProduct(item) ? getWeightStepGrams(item) / 1000 : 1)} className="p-1"><Plus size={16}/></button>
+                                    <button onClick={() => removeFromCart(cartLineKey(item))} className="p-1 text-red-500"><Trash2 size={16}/></button>
                                 </>
                             )}
                         </div>
@@ -5242,6 +5253,7 @@ alert("Pagamento recusado pelo Mercado Pago. Tente outro cartão ou entre em con
                     </div>
                 )}
 
+                {acaiDistributionEnabled(storeSettings,selectedProduct) && <AcaiDistributionPicker value={selectedAcaiDistribution} onChange={setSelectedAcaiDistribution}/>}
                 {selectedProduct.complements && selectedProduct.complements.length > 0 && (
                     <div className="border-t border-slate-100 pt-4 mt-4 space-y-4">
                         {selectedProduct.complements.map(group => (
