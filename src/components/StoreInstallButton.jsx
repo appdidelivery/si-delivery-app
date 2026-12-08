@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { storeInstallTheme, storeLogoUrl, VELO_DEFAULT_ICON } from '../utils/storeBranding';
+import { storeInstallMode } from '../utils/storeInstallMode';
 
 // The beforeinstallprompt listener lives in index.html, before React loads.
 const installState = () => window.__veloPwaInstall;
@@ -29,17 +30,15 @@ export default function StoreInstallButton({ storeName, storeProfile = {}, store
       media.removeEventListener?.('change', update);
     };
   }, []);
-  const ios = /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const embedded = /Instagram|FBAN|FBAV|WhatsApp/i.test(navigator.userAgent);
-  // Never promise one-tap installation when the browser has not offered a prompt.
-  if (installed || (!ready && !busy && !(ios && !embedded))) return null;
+  const mode = storeInstallMode({ installed, ready, busy, userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints });
+  if (!mode.visible) return null;
   const install = async () => {
     if (busy) return;
     const state = installState();
     const event = state?.prompt;
     if (!event) {
-      if (ios && !embedded) setHelp(v => !v);
-      else setReady(false);
+      setReady(false);
+      setHelp(v => !v);
       return;
     }
     state.prompt = null;
@@ -53,7 +52,8 @@ export default function StoreInstallButton({ storeName, storeProfile = {}, store
         setInstalled(true);
       }
     } catch {
-      // The prompt is single-use; wait for a fresh browser event.
+      // The prompt is single-use; provide manual guidance on failure.
+      setHelp(true);
     } finally {
       setReady(canPrompt());
       setBusy(false);
@@ -75,13 +75,13 @@ export default function StoreInstallButton({ storeName, storeProfile = {}, store
       </div>
       <button type="button" onClick={install} disabled={busy} aria-expanded={help}
         className="relative w-full flex items-center justify-center gap-2 rounded-xl bg-white px-3 py-2.5 text-xs font-extrabold shadow-sm active:scale-[0.98] transition-transform disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" style={{color:theme.base}}>
-        <Download size={17} aria-hidden="true"/> {busy ? 'Abrindo instalação...' : ready ? 'Instalar aplicativo' : 'Adicionar à tela inicial'}
+        <Download size={17} aria-hidden="true"/> {mode.label}
       </button>
     </section>
     {help && <div role="status" className="relative rounded-xl border border-slate-200 bg-white mt-2 p-3 pr-9 text-xs text-slate-600">
       <button type="button" aria-label="Fechar instruções" onClick={() => setHelp(false)} className="absolute top-2 right-2"><X size={16}/></button>
       <strong className="block mb-1">Adicionar {storeName || 'a loja'} à tela inicial</strong>
-      No Safari, toque em Compartilhar e em Adicionar à Tela de Início.
+      {mode.instructions}
     </div>}
   </div>;
 }
