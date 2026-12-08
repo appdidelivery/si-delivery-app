@@ -105,3 +105,23 @@ test('CTA não desaparece sem evento nativo, nem após cancelar a instalação',
   assert.match(storeInstallMode({userAgent:'iPhone WhatsApp'}).instructions,/Abra esta loja no Safari/);
   assert.match(storeInstallMode({platform:'MacIntel',maxTouchPoints:5}).instructions,/Safari/);
 });
+
+test('manifest possui fallback PNG real em 192 e 512 pixels, sem depender do logo cadastrado', async () => {
+  for(const n of [192,512]){
+    const png=readFileSync(new URL('../public/velo-pwa-v1-'+n+'.png',import.meta.url));
+    assert.equal(png.readUInt32BE(16),n);assert.equal(png.readUInt32BE(20),n);
+  }
+  const handler= (await import('../server/apiHandlers/manifest.js')).default;
+  const originalFetch=globalThis.fetch;
+  const run=async fields=>{
+    globalThis.fetch=async()=>({ok:true,json:async()=>({fields})});
+    let result;const res={setHeader(){},status(){return this},json(x){result=x;return this}};
+    await handler({headers:{host:'acailuisa.velodelivery.com.br'}},res);return result;
+  };
+  try {
+    const fallback=await run({});assert.deepEqual(fallback.icons.map(x=>x.sizes),['192x192','512x512']);
+    const branded=await run({name:{stringValue:'Açaí Luísa'},storeLogoUrl:{stringValue:'https://res.cloudinary.com/example/image/upload/logo.jpg'}});
+    assert.equal(branded.name,'Açaí Luísa');assert.equal(branded.icons.length,4);assert.match(branded.icons[3].src,/w_512,h_512/);
+    const external=await run({storeLogoUrl:{stringValue:'https://example.org/logo.jpg'}});assert.equal(external.icons.length,3);assert.equal(external.icons[2].sizes,undefined);
+  }finally{globalThis.fetch=originalFetch}
+});
