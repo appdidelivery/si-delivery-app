@@ -25,7 +25,7 @@ test('vitrine e checkout oferecem instalação sem substituir o manifesto por bl
   assert.match(home,/brandingStoreId === storeId \? storeSettings : null/);
   assert.match(admin,/applyStoreBranding\(brandingStoreId === storeId \? storeStatus : null, storeId\)/);
   assert.match(vite,/manifest:\s*false/);
-  assert.match(html,/href="\/manifest.json"/);
+  assert.match(html,/href="\/manifest\.json(?:\?[^"]*)?"/);
   assert.doesNotMatch(home,/URL\.createObjectURL\(blob\).*manifest/is);
   assert.match(install,/beforeinstallprompt/);
   assert.match(html,/appinstalled/);
@@ -124,4 +124,26 @@ test('manifest possui fallback PNG real em 192 e 512 pixels, sem depender do log
     assert.equal(branded.name,'Açaí Luísa');assert.equal(branded.icons.length,4);assert.match(branded.icons[3].src,/w_512,h_512/);
     const external=await run({storeLogoUrl:{stringValue:'https://example.org/logo.jpg'}});assert.equal(external.icons.length,3);assert.equal(external.icons[2].sizes,undefined);
   }finally{globalThis.fetch=originalFetch}
+});
+
+
+test('manifest público é encaminhado antes da autenticação A2, inclusive com URL original de rewrite', async () => {
+  const api = readFileSync(new URL('../api/index.js',import.meta.url),'utf8');
+  const begin = api.indexOf("    const consolidatedPath = req.url.split('?')[0];");
+  const end = api.indexOf('    const consolidatedHandlers = {', begin);
+  assert.ok(begin >= 0 && end > begin && end < api.indexOf('const publicRoutes = [', begin));
+  const route = runInNewContext('(async (req, res, manifestHandler) => {\n' + api.slice(begin, end) + '\nreturn "continue-auth"; })');
+  for (const url of ['/manifest.json','/manifest.json?v=20261208-2','/api/manifest']) {
+    for (const method of ['GET','HEAD']) {
+      const result=await route({url,method,headers:{}},{},()=> 'public-manifest');
+      assert.equal(result,'public-manifest');
+    }
+  }
+  let status;
+  const res={setHeader(){},status(n){status=n;return this},end(){return 'blocked'}};
+  assert.equal(await route({url:'/manifest.json',method:'POST',headers:{}},res,()=>{throw Error('unexpected public handler')}),'blocked');
+  assert.equal(status,405);
+  for (const url of ['/api/manifest-private','/manifest.json/extra','/api/google-connect','/api/admin']) {
+    assert.equal(await route({url,method:'GET',headers:{}},{},()=>{throw Error('unexpected bypass')}),'continue-auth');
+  }
 });
