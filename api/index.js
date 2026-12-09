@@ -5972,9 +5972,9 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                 }
             }
 
-           // 4. Calcula a comissão da Velo no MP (Taxa de 4,99% garantida no Painel Admin)
-            // Desta forma, ancoramos o VeloPay (3,99%) como a opção mais barata
-            const marketplaceFee = Number((totalPedido * 0.0499).toFixed(2));
+           // 4. Comissão administrativa Velo: 0,50% do valor bruto
+            // A tarifa do Mercado Pago é descontada separadamente pelo provedor.
+            const marketplaceFee = Math.round(Math.round(totalPedido * 100) * 0.005) / 100;
 
             // 5. Cria a Preferência de Pagamento na API do Mercado Pago
             const mpResponse = await fetch('https://api.mercadopago.com/checkout/preferences', {
@@ -6110,7 +6110,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
             }
 
             // 1. TAXA DA PLATAFORMA baseada no valor recalculado seguro
-            const marketplaceFee = Number((Number(valor_a_cobrar) * 0.0499).toFixed(2));
+            const marketplaceFee = Math.round(Math.round(Number(valor_a_cobrar) * 100) * 0.005) / 100;
 
             // 2. Limpeza Segura dos Nomes (Impede crash)
             let firstName = 'Cliente';
