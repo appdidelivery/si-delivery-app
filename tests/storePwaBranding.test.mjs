@@ -106,26 +106,52 @@ test('CTA não desaparece sem evento nativo, nem após cancelar a instalação',
   assert.match(storeInstallMode({platform:'MacIntel',maxTouchPoints:5}).instructions,/Safari/);
 });
 
-test('manifest possui fallback PNG real em 192 e 512 pixels, sem depender do logo cadastrado', async () => {
-  for(const n of [192,512]){
+test('manifest usa somente a marca real e fallback PNG apenas sem logo', async () => {
+  for (const n of [192,512]) {
     const png=readFileSync(new URL('../public/velo-pwa-v1-'+n+'.png',import.meta.url));
-    assert.equal(png.readUInt32BE(16),n);assert.equal(png.readUInt32BE(20),n);
+    assert.equal(png.readUInt32BE(16),n); assert.equal(png.readUInt32BE(20),n);
   }
-  const handler= (await import('../server/apiHandlers/manifest.js')).default;
-  const originalFetch=globalThis.fetch;
-  const run=async fields=>{
-    globalThis.fetch=async()=>({ok:true,json:async()=>({fields})});
-    let result;const res={setHeader(){},status(){return this},json(x){result=x;return this}};
-    await handler({headers:{host:'acailuisa.velodelivery.com.br'}},res);return result;
+  const handler=(await import('../server/apiHandlers/manifest.js')).default;
+  const run=async (host, profile, asset='', fail=false)=>{
+    let body,status; const headers={};
+    const res={setHeader(k,v){headers[k]=v},status(n){status=n;return this},json(x){body=x;return this},end(){return this}};
+    let tenant;
+    await handler({headers:{host},url:'/manifest.json'+(asset?'?asset='+asset:'')},res,async id=>{
+      tenant=id;
+      if(fail)throw Object.assign(new Error('unavailable'),{code:8});
+      return profile;
+    });
+    return {body,status,headers,tenant};
   };
-  try {
-    const fallback=await run({});assert.deepEqual(fallback.icons.map(x=>x.sizes),['192x192','512x512']);
-    const branded=await run({name:{stringValue:'Açaí Luísa'},storeLogoUrl:{stringValue:'https://res.cloudinary.com/example/image/upload/logo.jpg'}});
-    assert.equal(branded.name,'Açaí Luísa');assert.equal(branded.icons.length,4);assert.match(branded.icons[3].src,/w_512,h_512/);
-    const external=await run({storeLogoUrl:{stringValue:'https://example.org/logo.jpg'}});assert.equal(external.icons.length,3);assert.equal(external.icons[2].sizes,undefined);
-  }finally{globalThis.fetch=originalFetch}
+  const fallback=await run('acailuisa.velodelivery.com.br',{});
+  assert.deepEqual(fallback.body.icons.map(x=>x.sizes),['192x192','512x512']);
+  const luisa={name:'Açaí Luísa',storeLogoUrl:'https://res.cloudinary.com/example/image/upload/v1/luisa.jpg'};
+  const xis={name:'Xis da Lé',storeLogoUrl:'https://res.cloudinary.com/example/image/upload/v2/xis.png'};
+  const branded=await run('acailuisa.velodelivery.com.br',luisa);
+  assert.equal(branded.tenant,'acailuisa');assert.equal(branded.body.name,'Açaí Luísa');
+  assert.equal(branded.body.icons.length,2);
+  assert.match(branded.body.icons[0].src,/w_192,h_192/);
+  assert.match(branded.body.icons[1].src,/w_512,h_512/);
+  assert.ok(branded.body.icons.every(i=>i.src.includes('luisa.jpg')&&!i.src.includes('velo-pwa')));
+  const other=await run('xisdale.velodelivery.com.br',xis);
+  assert.ok(other.body.icons.every(i=>i.src.includes('xis.png')));
+  assert.equal((await run('sacogrande.mercadomv.com.br',luisa)).tenant,'mercadomonteverdesacogrande');
+  const external=await run('acailuisa.velodelivery.com.br',{logoUrl:'https://example.org/logo.jpg'});
+  assert.deepEqual(external.body.icons,[{src:'https://example.org/logo.jpg',sizes:'any',purpose:'any'}]);
+  const favicon=await run('acailuisa.velodelivery.com.br',luisa,'favicon');
+  assert.equal(favicon.status,302);assert.match(favicon.headers.Location,/w_64,h_64/);
+  const apple=await run('xisdale.velodelivery.com.br',xis,'apple');
+  assert.equal(apple.status,302);assert.match(apple.headers.Location,/w_192,h_192.*xis.png/);
+  const failed=await run('acailuisa.velodelivery.com.br',null,'',true);
+  assert.equal(failed.status,503);assert.equal(failed.headers['Cache-Control'],'no-store');
+  const main=await run('app.velodelivery.com.br',luisa);
+  assert.equal(main.tenant,undefined);assert.equal(main.body.name,'Velo Delivery');
+  const blocked=await run('ng.velodelivery.com.br',luisa);
+  assert.equal(blocked.status,410);
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.match(html,/id="dynamic-favicon" rel="icon" href="\/manifest\.json\?asset=favicon/);
+  assert.match(html,/rel="apple-touch-icon" href="\/manifest\.json\?asset=apple/);
 });
-
 
 test('manifest público é encaminhado antes da autenticação A2, inclusive com URL original de rewrite', async () => {
   const api = readFileSync(new URL('../api/index.js',import.meta.url),'utf8');

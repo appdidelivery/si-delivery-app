@@ -1,88 +1,102 @@
-import { storeLogoUrl, VELO_DEFAULT_ICON } from '../../src/utils/storeBranding.js';
+import { storeLogoUrl, VELO_DEFAULT_ICON, brandedIconUrl } from '../../src/utils/storeBranding.js';
 
-const DOMAIN_MAP = {
-    "convenienciasantaisabel.com.br": "csi",
-    "csi.com.br": "csi",
-    "encantolilas.app.br": "encantolilas",
-    "macanudorex.com.br": "macanudorex",    "filial.convenienciasantaisabel.com.br": "filialsantaisabel",
-    "coelhoscuca.com.br": "coelhoscuca",
-    "monteverde.mercadomv.com.br": "mercadomonteverde",
-    "sacogrande.mercadomv.com.br": "mercadomonteverdesacogrande",
-};
+const DOMAIN_MAP = Object.freeze({
+    'convenienciasantaisabel.com.br': 'csi',
+    'csi.com.br': 'csi',
+    'encantolilas.app.br': 'encantolilas',
+    'macanudorex.com.br': 'macanudorex',
+    'filial.convenienciasantaisabel.com.br': 'filialsantaisabel',
+    'coelhoscuca.com.br': 'coelhoscuca',
+    'monteverde.mercadomv.com.br': 'mercadomonteverde',
+    'sacogrande.mercadomv.com.br': 'mercadomonteverdesacogrande',
+});
+const BLOCKED_HOSTS = new Set(['ngconveniencia.com.br', 'ng.velodelivery.com.br', 'ngconveniencia.velodelivery.com.br']);
+const PLATFORM_HOSTS = new Set(['velodelivery.com.br', 'app.velodelivery.com.br']);
+const profileCache = new Map();
+const CACHE_MS = 60_000;
 
-const resolveStoreId = (host) => {
-    const cleanHost = (host || '').toLowerCase().trim().replace(/^www\./, '');
-    if (DOMAIN_MAP[cleanHost]) return DOMAIN_MAP[cleanHost];
-    if (cleanHost.endsWith('.velodelivery.com.br')) return cleanHost.replace('.velodelivery.com.br', '').split('.').pop();
-    if (cleanHost.endsWith('.vercel.app')) return cleanHost.split('.')[0];
-    return cleanHost.split('.')[0] || 'main-app';
-};
+function resolveStoreId(host) {
+    if (Object.hasOwn(DOMAIN_MAP, host)) return DOMAIN_MAP[host];
+    if (host.endsWith('.velodelivery.com.br')) return host.slice(0, -'.velodelivery.com.br'.length).split('.').pop();
+    if (host.endsWith('.vercel.app')) return (process.env.VERCEL_ENV === 'preview' && process.env.PREVIEW_STORE_ID) || host.split('.')[0];
+    return host.split('.')[0];
+}
 
-const normalizeLogoUrl = (rawLogo, host, size, storeId) => {
-    const absolute = new URL(storeLogoUrl({storeLogoUrl:rawLogo}, storeId, `https://${host}`), `https://${host}`).href;
-    if (new URL(absolute).hostname === 'res.cloudinary.com' && absolute.includes('/upload/')) {
-        return absolute.replace('/upload/', `/upload/c_pad,w_${size},h_${size},b_white,f_png,q_auto/`);
-    }
-    return absolute;
-};
+// Use the already initialized Admin SDK of api/index.js. Never expose store documents,
+// credentials or private integration fields in a public response.
+async function readPublicProfile(storeId) {
+    const cached = profileCache.get(storeId);
+    if (cached && cached.expires > Date.now()) return cached.profile;
+    const { default: admin } = await import('firebase-admin');
+    const snap = await admin.firestore().collection('stores').doc(storeId).get();
+    const data = snap.exists ? snap.data() : null;
+    const profile = data ? {
+        name: data.name, shortName: data.shortName,
+        customColor: data.customColor, primaryColor: data.primaryColor,
+        storeLogoUrl: data.storeLogoUrl, logoUrl: data.logoUrl,
+    } : null;
+    if (profileCache.size >= 256) profileCache.delete(profileCache.keys().next().value);
+    profileCache.set(storeId, { profile, expires: Date.now() + CACHE_MS });
+    return profile;
+}
 
-export default async function handler(req, res) {
-    const host = req.headers['x-forwarded-host'] || req.headers.host || '';
-    const cleanHost = host.toLowerCase().trim().replace(/^www\./, '');
-    if (['ngconveniencia.com.br', 'ng.velodelivery.com.br', 'ngconveniencia.velodelivery.com.br'].includes(cleanHost)) {
-        return res.status(410).json({error:'Loja indisponível.'});
-    }
+const fallbackIcons = () => [192, 512].map(size => ({
+    src: '/velo-pwa-v1-' + size + '.png', sizes: size + 'x' + size, type: 'image/png', purpose: 'any'
+}));
+
+function manifestIcons(profile, storeId, origin) {
+    const logo = storeLogoUrl(profile, storeId, origin);
+    if (logo === VELO_DEFAULT_ICON || logo === new URL(VELO_DEFAULT_ICON, origin).href) return fallbackIcons();
+    const icon192 = brandedIconUrl(profile, storeId, origin, 192);
+    const icon512 = brandedIconUrl(profile, storeId, origin, 512);
+    // Only declare exact PNG sizes when the delivery URL actually transforms them.
+    // A valid configured logo must never compete with a Velo fallback icon.
+    if (icon192 !== icon512) return [
+        { src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any' },
+    ];
+    return [{ src: logo, sizes: 'any', purpose: 'any' }];
+}
+
+export default async function handler(req, res, readProfile = readPublicProfile) {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim().toLowerCase();
+    if (!/^[a-z0-9.-]+(?::[0-9]+)?$/.test(rawHost)) return res.status(400).json({ error: 'Host inválido.' });
+    const origin = 'https://' + rawHost;
+    const host = new URL(origin).hostname.replace(/^www\./, '');
+    if (BLOCKED_HOSTS.has(host)) return res.status(410).json({ error: 'Loja indisponível.' });
+    const asset = req.query?.asset || new URL(req.url || '/manifest.json', origin).searchParams.get('asset');
+    const hub = host === 'mercadomv.com.br';
+    const platform = PLATFORM_HOSTS.has(host);
     const storeId = resolveStoreId(host);
+    if (!/^[a-z0-9-]{1,100}$/.test(storeId)) return res.status(400).json({ error: 'Loja inválida.' });
 
-    const isMarketHub = host.toLowerCase().replace(/^www\./, '') === 'mercadomv.com.br';
-    let name = isMarketHub ? 'Mercado MV | Escolha sua unidade' : 'Velo Delivery';
-    let shortName = isMarketHub ? 'Mercado MV' : 'Velo';
-    let themeColor = '#2563eb';
-    let logo192 = null;
-    let logo512 = null;
-
-    try {
-        const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'zetesteapp';
-        const apiKey = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '';
-        const authParam = apiKey ? `?key=${apiKey}` : '';
-        const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/stores/${storeId}${authParam}`;
-        const response = await fetch(url);
-
-        if (response.ok) {
-            const data = await response.json();
-            const fields = data.fields || {};
-            name = fields.name?.stringValue || name;
-            shortName = (fields.shortName?.stringValue || name).slice(0, 20);
-            themeColor = fields.customColor?.stringValue || fields.primaryColor?.stringValue || themeColor;
-            if (!/^#[0-9a-f]{6}$/i.test(themeColor)) themeColor = '#2563eb';
-            const rawLogo = fields.storeLogoUrl?.stringValue || fields.logoUrl?.stringValue;
-            logo192 = normalizeLogoUrl(rawLogo, host, 192, storeId);
-            logo512 = normalizeLogoUrl(rawLogo, host, 512, storeId);
-        }
-    } catch (error) {
-        // Fallback seguro: mantém o manifest válido mesmo se o Firebase estiver indisponível.
-    }
-
-    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Vary', 'Host, X-Forwarded-Host');
     res.setHeader('Cache-Control', 'private, max-age=60, must-revalidate');
-    res.setHeader('Vary', 'Host');
+    let profile = null;
+    if (!hub && !platform) {
+        try {
+            profile = await readProfile(storeId);
+        } catch (error) {
+            // Do not let a transient database error publish and cache Velo identity as a store app.
+            console.warn('[PWA] Falha ao ler identidade pública da loja', storeId, error?.code || 'unknown');
+            res.setHeader('Cache-Control', 'no-store');
+            return res.status(503).json({ error: 'Identidade da loja temporariamente indisponível.' });
+        }
+    }
+    const name = profile?.name || (hub ? 'Mercado MV | Escolha sua unidade' : 'Velo Delivery');
+    const shortName = String(profile?.shortName || (hub ? 'Mercado MV' : profile?.name || 'Velo')).slice(0, 20);
+    const color = profile?.customColor || profile?.primaryColor;
+    const themeColor = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#2563eb';
+
+    if (asset === 'favicon' || asset === 'apple') {
+        const href = hub ? '/mercadomv-icon.svg' : brandedIconUrl(profile, storeId, origin, asset === 'apple' ? 192 : 64);
+        res.setHeader('Location', href);
+        return res.status(302).end();
+    }
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     return res.status(200).json({
-        name,
-        short_name: shortName,
-        id: '/',
-        start_url: '/',
-        scope: '/',
-        display: 'standalone',
-        theme_color: themeColor,
-        background_color: '#ffffff',
-        icons: [
-            { src: '/velo-pwa-v1-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-            { src: '/velo-pwa-v1-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-            // Prefer branded icons when Cloudinary can guarantee the exact PNG dimensions.
-            ...(logo192 && logo512 && new URL(logo192).hostname === 'res.cloudinary.com' && logo192 !== logo512
-                ? [{src:logo192,sizes:'192x192',type:'image/png',purpose:'any'}, {src:logo512,sizes:'512x512',type:'image/png',purpose:'any'}]
-                : logo192 && logo192 !== new URL(VELO_DEFAULT_ICON,`https://${host}`).href
-                    ? [{src:logo192,purpose:'any'}] : [])
-        ]
+        name, short_name: shortName, id: '/', start_url: '/', scope: '/', display: 'standalone',
+        theme_color: themeColor, background_color: '#ffffff',
+        icons: hub ? [{src:'/mercadomv-icon.svg',sizes:'any',type:'image/svg+xml',purpose:'any'}] : manifestIcons(profile, storeId, origin),
     });
 }

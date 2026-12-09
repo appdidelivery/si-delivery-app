@@ -15,8 +15,19 @@ export function storeLogoUrl(profile, storeId, origin = 'https://app.velodeliver
   }
 }
 
+// Store uploads use Cloudinary. Request a real square PNG without cropping the logo.
+export function brandedIconUrl(profile, storeId, origin, size) {
+  const logo = storeLogoUrl(profile, storeId, origin);
+  if (logo === VELO_DEFAULT_ICON) return logo;
+  const url = new URL(logo, origin);
+  if (url.hostname === 'res.cloudinary.com' && url.pathname.includes('/image/upload/')) {
+    url.pathname = url.pathname.replace('/image/upload/', '/image/upload/c_pad,w_' + size + ',h_' + size + ',b_white,f_png,q_auto/');
+    return url.href;
+  }
+  return logo;
+}
+
 export function applyStoreBranding(profile, storeId) {
-  const href = storeLogoUrl(profile, storeId, window.location.origin);
   for (const [id, rel] of [['dynamic-favicon','icon'],['dynamic-apple-icon','apple-touch-icon']]) {
     let link = document.getElementById(id);
     if (!link) {
@@ -25,7 +36,13 @@ export function applyStoreBranding(profile, storeId) {
       link.rel = rel;
       document.head.appendChild(link);
     }
-    link.href = href;
+    const size = rel === 'apple-touch-icon' ? 192 : 64;
+    const href = brandedIconUrl(profile, storeId, window.location.origin, size);
+    // Before the tenant profile arrives, use the public host-specific icon instead
+    // of overriding the favicon with the platform brand.
+    link.href = href === VELO_DEFAULT_ICON
+      ? '/manifest.json?asset=' + (rel === 'icon' ? 'favicon' : 'apple') + '&v=20261209'
+      : href;
   }
   const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if (appleTitle) appleTitle.content = profile?.name || 'Velo Delivery';
