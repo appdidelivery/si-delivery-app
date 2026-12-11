@@ -6,6 +6,7 @@ import { ArrowUpRight, Instagram, MapPin, MessageCircle, ShoppingBag, Share2, He
 import { useStore } from '../context/StoreContext';
 import { getStoreIdFromHostname } from '../utils/domainHelper';
 import SEO from '../components/SEO';
+import { storeInstallTheme } from '../utils/storeBranding';
 
 // A página nunca lê os dados de outra loja: o domínio determina o tenant.
 // Contatos e imagens vêm do cadastro público em stores/{storeId}.
@@ -102,14 +103,15 @@ function BioLink({ href, icon: Icon, title, subtitle, primary = false, color, ex
 export default function StoreLinkBio() {
   const { store } = useStore();
   const slug = getStoreIdFromHostname();
-  const brand = BRAND[slug];
+  const legacyBrand = BRAND[slug];
   const [directStore, setDirectStore] = useState(null);
   const [readingStore, setReadingStore] = useState(true);
 
   // Home lê stores/{storeId} diretamente. O StoreContext legado procura
   // o campo slug; algumas lojas novas ainda não têm esse campo preenchido.
   useEffect(() => {
-    if (!BRAND[slug]) { setReadingStore(false); return undefined; }
+    if (!slug || ['main-app', 'unknown-store', 'vercel-fallback'].includes(slug)) { setReadingStore(false); return undefined; }
+    setDirectStore(null);
     setReadingStore(true);
     const stop = onSnapshot(doc(db, 'stores', slug), (snapshot) => {
       setDirectStore(snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null);
@@ -122,7 +124,19 @@ export default function StoreLinkBio() {
     return () => stop();
   }, [slug]);
 
-  const data = directStore || (store?.id === slug || store?.slug === slug ? store : null);
+  const data = directStore?.id === slug ? directStore : (store?.id === slug || store?.slug === slug ? store : null);
+  const theme = storeInstallTheme(data || {});
+  const isLuisa = slug === 'acailuisa';
+  const name = data?.name || legacyBrand?.title || (isLuisa ? 'Açaí Luisa' : '');
+  const brand = legacyBrand || {
+    title: name,
+    tagline: isLuisa ? 'Seu açaí favorito, a um toque!' : 'Seu próximo pedido começa aqui.',
+    kicker: isLuisa ? 'Monte seu açaí e peça online' : 'Peça direto pelo nosso cardápio',
+    accent: theme.base,
+    secondary: theme.accent,
+    glow: theme.accent + '40',
+    initials: name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join('').toUpperCase()
+  };
 
   const whatsapp = useMemo(
     () => whatsappLink(data?.whatsapp || data?.contactWhatsapp || data?.whatsappNumber || data?.contactPhone || data?.phone || data?.telefone || brand?.fallbackWhatsapp),
@@ -140,7 +154,8 @@ export default function StoreLinkBio() {
   const mapUrl = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : '';
 
   // Nunca oferecer uma bio de outra unidade no mesmo domínio.
-  if (!brand) return <Navigate to="/" replace />;
+  if (!legacyBrand && readingStore && !data) return <div className="min-h-screen grid place-items-center bg-[#111018] text-white" role="status">Carregando links da loja…</div>;
+  if (!legacyBrand && (!data || (!isLuisa && data.linkBioEnabled !== true))) return <Navigate to="/" replace />;
 
   const storeName = data?.name || brand.title;
   const subtitle = slug === 'xisdale' ? brand.tagline : (data?.slogan || brand.tagline);
