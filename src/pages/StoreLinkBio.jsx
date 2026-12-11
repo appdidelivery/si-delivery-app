@@ -165,7 +165,7 @@ export default function StoreLinkBio() {
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#111018] text-white">
-      <SEO title={`${storeName} | Links oficiais`} description={`Cardápio, pedidos, WhatsApp e redes sociais de ${storeName}. ${subtitle}`} image={logo || undefined} />
+      <SEO title={`${storeName} | Links oficiais`} description={isLuisa ? `Peça seu açaí online e fale com ${storeName} pelo WhatsApp. ${subtitle}` : `Cardápio, pedidos, WhatsApp e redes sociais de ${storeName}. ${subtitle}`} image={logo || undefined} />
       <div className="pointer-events-none absolute -top-36 left-1/2 h-[420px] w-[520px] -translate-x-1/2 rounded-full blur-3xl opacity-80" style={{ background: brand.glow }} />
       <div className="relative mx-auto flex min-h-screen w-full max-w-[540px] flex-col px-5 pb-10 pt-12 sm:px-8">
         <div className="absolute right-5 top-7 text-[11px] font-bold uppercase tracking-[.2em] text-white/45">Link oficial</div>
@@ -183,10 +183,10 @@ export default function StoreLinkBio() {
 
         <main className="mt-9 space-y-3.5 pb-4" aria-label="Links da loja">
           {readingStore && <div className="text-center text-xs font-semibold text-white/55" role="status">Atualizando contatos da unidade…</div>}
-            <BioLink href={orderUrl} icon={ShoppingBag} title="Ver cardápio e fazer pedido" subtitle="Peça diretamente pela nossa loja online" primary color={brand.accent} external={false} />
-            {whatsapp && <BioLink href={whatsapp} icon={MessageCircle} title="Falar no WhatsApp" subtitle="Dúvidas, atendimento e pedidos" />}
-            {instagram && <BioLink href={instagram} icon={Instagram} title="Seguir no Instagram" subtitle="Novidades, fotos e bastidores" />}
-            {mapUrl && <BioLink href={mapUrl} icon={MapPin} title="Endereço e como chegar" subtitle={address} />}
+            <BioLink href={orderUrl} icon={ShoppingBag} title={isLuisa ? "Pedir meu açaí" : "Ver cardápio e fazer pedido"} subtitle={isLuisa ? "Acesse nossa loja online e monte seu pedido" : "Peça diretamente pela nossa loja online"} primary color={brand.accent} external={false} />
+            {whatsapp && <BioLink href={whatsapp} icon={MessageCircle} title="Falar no WhatsApp" subtitle={isLuisa ? "Atendimento online e dúvidas sobre pedidos" : "Dúvidas, atendimento e pedidos"} />}
+            {!isLuisa && instagram && <BioLink href={instagram} icon={Instagram} title="Seguir no Instagram" subtitle="Novidades, fotos e bastidores" />}
+            {!isLuisa && mapUrl && <BioLink href={mapUrl} icon={MapPin} title="Endereço e como chegar" subtitle={address} />}
             <button
               type="button"
               onClick={async () => {
