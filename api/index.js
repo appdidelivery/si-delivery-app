@@ -5972,9 +5972,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                 }
             }
 
-           // 4. Calcula a comissão da Velo no MP (Taxa de 4,99% garantida no Painel Admin)
-            // Desta forma, ancoramos o VeloPay (3,99%) como a opção mais barata
-            const marketplaceFee = Number((totalPedido * 0.0499).toFixed(2));
+           // 4. Sem comissão Velo: somente as tarifas do Mercado Pago.
 
             // 5. Cria a Preferência de Pagamento na API do Mercado Pago
             const mpResponse = await fetch('https://api.mercadopago.com/checkout/preferences', {
@@ -5996,7 +5994,6 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                     auto_return: "approved",
                     external_reference: orderId, // CRÍTICO: Usado para o webhook saber qual pedido foi pago
                     notification_url: `https://${req.headers.host}/api/mp-webhook?store=${storeId}`, // 🚨 BLINDAGEM: Força o MP a avisar o domínio atual!
-                    marketplace_fee: marketplaceFee > 0 ? marketplaceFee : undefined, // Split de pagamento
                     statement_descriptor: "VELO DELIVERY",
                     payment_methods: {
                         excluded_payment_types:[
@@ -6109,8 +6106,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                 return res.status(400).json({ error: 'Mercado Pago não está configurado.' });
             }
 
-            // 1. TAXA DA PLATAFORMA baseada no valor recalculado seguro
-            const marketplaceFee = Number((Number(valor_a_cobrar) * 0.0499).toFixed(2));
+            // 1. Sem comissão Velo: somente as tarifas do Mercado Pago.
 
             // 2. Limpeza Segura dos Nomes (Impede crash)
             let firstName = 'Cliente';
@@ -6152,11 +6148,6 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                 notification_url: `https://${req.headers.host}/api/mp-webhook?store=${storeId}`
             };
 
-            // 4. TAXA DE MARKETPLACE (SPLIT VELO DELIVERY)
-            // Agora enviamos a taxa para a Conta Master (Velo) tanto no Cartão quanto no PIX.
-            if (marketplaceFee > 0) {
-                paymentPayload.application_fee = marketplaceFee;
-            }
 
             if (payment_method_id !== 'pix') {
                 paymentPayload.token = token;
@@ -6188,25 +6179,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                 return res.status(400).json({ error: "Banco indisponível. A conexão com o Mercado Pago falhou." });
             }
 
-            // 6. MOTOR DE AUTO-CURA (RECOVERY INTELIGENTE)
-            // Se o MP negar o PIX por causa do Split (geralmente porque a loja não cadastrou chave PIX no MP),
-            // nós tentamos passar o pedido SEM a taxa para o lojista não perder a venda do cliente final.
-            if (!mpResponse.ok) {
-                const errorStr = JSON.stringify(data).toLowerCase();
-                
-                if (errorStr.includes('financial') || errorStr.includes('collector user without key') || mpResponse.status === 400) {
-                    console.warn(`🚨 [Velo Recovery] MP negou o Split. Tentando processar a venda sem a taxa Velo...`);
-                    
-                    delete paymentPayload.application_fee; // Tira a taxa para salvar a venda
-                    
-                    mpOptions.body = JSON.stringify(paymentPayload);
-                    mpOptions.headers['X-Idempotency-Key'] = `velo_${orderId}_retry_${Date.now()}`;
-                    
-                    mpResponse = await fetch('https://api.mercadopago.com/v1/payments', mpOptions);
-                    responseText = await mpResponse.text();
-                    try { data = JSON.parse(responseText); } catch(e) {}
-                }
-            }
+            // Sem split: não repetir pagamentos por erro de comissão.
 
           // 7. Validação Final
             if (!mpResponse.ok) {
