@@ -32,7 +32,7 @@ import Confetti from 'react-confetti';
 import * as htmlToImage from 'html-to-image';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getStoreIdFromHostname } from '../../src/utils/domainHelper';
+import { getStoreIdFromHostname, getStorePublicOrigin } from '../../src/utils/domainHelper';
 import { GoogleMap, useJsApiLoader, Marker, Circle, Autocomplete } from '@react-google-maps/api';
 import { getDatabase, ref as rtdbRef, onValue } from 'firebase/database';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -9627,6 +9627,32 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                 <p className="text-slate-400 font-bold mt-2 text-sm">Gerencie suas campanhas, cupons e fidelização.</p>
                             </div>
                         </div>
+
+                        {/* Link Bio: publicação usando o cadastro da loja atual */}
+                        {brandingStoreId === storeId && (
+                            <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm">
+                                <div className="flex flex-wrap items-center gap-4 mb-4">
+                                    <div className="bg-blue-50 p-3 rounded-2xl text-blue-600"><LinkIcon size={26}/></div>
+                                    <div className="flex-1 min-w-0">
+                                        <h2 className="text-xl font-black text-slate-900">Link Bio da loja</h2>
+                                        <p className="text-sm text-slate-500">Reúna cardápio, pedidos, Instagram, WhatsApp e endereço em um único link com sua marca.</p>
+                                    </div>
+                                    {(storeStatus.linkBioEnabled === true || ['xisdale','lovepicados','acailuisa'].includes(storeId)) && <span className="text-xs font-bold text-green-700 bg-green-50 rounded-full px-3 py-1">Publicado</span>}
+                                </div>
+                                <p className="text-xs text-slate-500 mb-4">A página utiliza automaticamente o logo, a cor, o nome e os contatos cadastrados. Dados não preenchidos ficam ocultos.</p>
+                                {(storeStatus.linkBioEnabled === true || ['xisdale','lovepicados','acailuisa'].includes(storeId)) ? (
+                                    <div className="space-y-3">
+                                        <input aria-label="Endereço do Link Bio" readOnly onFocus={e => e.target.select()} value={getStorePublicOrigin(storeId, storeStatus.domainStatus === 'ativo' ? storeStatus.customDomain : undefined) + '/bio'} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"/>
+                                        <div className="flex flex-wrap gap-2">
+                                            <a href={getStorePublicOrigin(storeId, storeStatus.domainStatus === 'ativo' ? storeStatus.customDomain : undefined) + '/bio'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white"><ExternalLink size={16}/> Abrir Link Bio</a>
+                                            <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(getStorePublicOrigin(storeId, storeStatus.domainStatus === 'ativo' ? storeStatus.customDomain : undefined) + '/bio'); alert('Link copiado!'); } catch { alert('Selecione o endereço acima e copie manualmente.'); } }} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-700"><Copy size={16}/> Copiar link</button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <button type="button" onClick={async () => { try { await updateDoc(doc(db, 'stores', storeId), {linkBioEnabled: true}); alert('Link Bio criado!'); } catch (error) { console.error('Falha ao publicar Link Bio:', error); alert('Não foi possível criar o Link Bio. Tente novamente.'); } }} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white"><Plus size={18}/> Criar Link Bio</button>
+                                )}
+                            </section>
+                        )}
 
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 lg:gap-8">
                             
