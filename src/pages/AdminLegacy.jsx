@@ -11470,21 +11470,27 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                             </div>
 
                             {/* --- INFO DE TAXAS MERCADO PAGO --- */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-                                <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100">
-                                    <p className="text-blue-600 font-black text-[10px] uppercase tracking-widest flex items-center gap-1 mb-3"><QrCode size={14}/> PIX MERCADO PAGO</p>
-                                    <p className="font-black text-3xl italic text-blue-800 leading-none">4,99%</p>
-                                    <p className="text-[10px] font-bold text-blue-500 mt-2">Recebimento na hora.</p>
-                                </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100">
+                                    <p className="text-blue-600 font-black text-[10px] uppercase tracking-widest flex items-center gap-1 mb-3"><QrCode size={14}/> PIX MERCADO PAGO</p>
+                                    <p className="font-black text-3xl italic text-blue-800 leading-none">0,99%</p>
+                                    <p className="text-xs font-bold text-blue-500 mt-2">Recebimento na hora (D+0).</p>
+                                </div>
                                 <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100">
                                     <p className="text-blue-600 font-black text-[10px] uppercase tracking-widest flex items-center gap-1 mb-3"><CreditCard size={14}/> CARTÃO DE CRÉDITO</p>
-                                    <div className="flex items-end gap-2">
-                                        <p className="font-black text-3xl italic text-blue-800 leading-none">5,49%</p>
+                                    <div className="space-y-2 text-sm text-blue-800">
+                                        <div className="flex justify-between gap-2"><span>Na hora (D+0)</span><strong>4,98%</strong></div>
+                                        <div className="flex justify-between gap-2"><span>14 dias (D+14)</span><strong>4,48%</strong></div>
+                                        <div className="flex justify-between gap-2"><span>30 dias (D+30)</span><strong>2,95%*</strong></div>
                                     </div>
-                                    <p className="text-[10px] font-bold text-blue-500 mt-2">Recebimento padrão da plataforma (D+30).</p>
                                 </div>
                             </div>
-                            
+                            <div className="mb-6 text-sm text-slate-600 space-y-2">
+                                <p className="font-bold text-blue-800">Sem comissão da Velo Delivery sobre pagamentos via Mercado Pago.</p>
+                                <p>Taxas de referência publicadas pelo Mercado Pago. *As taxas, prazos disponíveis e custos de parcelamento podem variar conforme sua conta e condições contratadas. Consulte e configure em Seu negócio &gt; Custos &gt; Checkouts no Mercado Pago.</p>
+                                <a href="https://www.mercadopago.com.br/ferramentas-para-vender/check-out" target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold underline">Consultar taxas oficiais do Mercado Pago</a>
+                            </div>
+
                             {settings?.integrations?.mercadopago?.accessToken ? (
                                 <div className="bg-green-50 border border-green-200 p-6 rounded-3xl flex flex-col md:flex-row items-center justify-between gap-4">
                                     <div>
