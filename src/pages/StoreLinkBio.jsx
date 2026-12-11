@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../services/firebase';
-import { Navigate } from 'react-router-dom';
 import { ArrowUpRight, Instagram, MapPin, MessageCircle, ShoppingBag, Share2, Heart, Sparkles } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { getStoreIdFromHostname } from '../utils/domainHelper';
@@ -101,7 +100,7 @@ function BioLink({ href, icon: Icon, title, subtitle, primary = false, color, ex
 }
 
 export default function StoreLinkBio() {
-  const { store } = useStore();
+  const { store, loading: contextLoading } = useStore();
   const slug = getStoreIdFromHostname();
   const legacyBrand = BRAND[slug];
   const [directStore, setDirectStore] = useState(null);
@@ -113,7 +112,9 @@ export default function StoreLinkBio() {
     if (!slug || ['main-app', 'unknown-store', 'vercel-fallback'].includes(slug)) { setReadingStore(false); return undefined; }
     setDirectStore(null);
     setReadingStore(true);
-    const stop = onSnapshot(doc(db, 'stores', slug), (snapshot) => {
+    const stop = onSnapshot(doc(db, 'stores', slug), { includeMetadataChanges: true }, (snapshot) => {
+      // Um cache local vazio não prova que a loja não existe.
+      if (!snapshot.exists() && snapshot.metadata.fromCache) return;
       setDirectStore(snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null);
       setReadingStore(false);
     }, (error) => {
@@ -125,8 +126,8 @@ export default function StoreLinkBio() {
   }, [slug]);
 
   const data = directStore?.id === slug ? directStore : (store?.id === slug || store?.slug === slug ? store : null);
-  const theme = storeInstallTheme(data || {});
   const isLuisa = slug === 'acailuisa';
+  const theme = storeInstallTheme(data || (isLuisa ? {name:'Açaí Luisa', storeNiche:'sweet'} : {}));
   const name = data?.name || legacyBrand?.title || (isLuisa ? 'Açaí Luisa' : '');
   const brand = legacyBrand || {
     title: name,
@@ -154,8 +155,10 @@ export default function StoreLinkBio() {
   const mapUrl = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : '';
 
   // Nunca oferecer uma bio de outra unidade no mesmo domínio.
-  if (!legacyBrand && readingStore && !data) return <div className="min-h-screen grid place-items-center bg-[#111018] text-white" role="status">Carregando links da loja…</div>;
-  if (!legacyBrand && (!data || (!isLuisa && data.linkBioEnabled !== true))) return <Navigate to="/" replace />;
+  // Lojas já publicadas continuam na bio mesmo se o cadastro demorar ou falhar.
+  // Para as demais, aguarda ambas as fontes antes de decidir se foi publicada.
+  if (!legacyBrand && !isLuisa && (readingStore || contextLoading) && data?.linkBioEnabled !== true) return <div className="min-h-screen grid place-items-center bg-[#111018] text-white" role="status">Carregando links da loja…</div>;
+  if (!legacyBrand && !isLuisa && data?.linkBioEnabled !== true) return <div className="min-h-screen grid place-items-center bg-[#111018] text-white px-6 text-center"><div><p className="font-bold">Link Bio indisponível no momento.</p><a href="/" className="inline-block mt-4 underline">Acessar a loja</a></div></div>;
 
   const storeName = data?.name || brand.title;
   const subtitle = slug === 'xisdale' ? brand.tagline : (data?.slogan || brand.tagline);
