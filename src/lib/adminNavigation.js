@@ -17,7 +17,7 @@ const aliases = {
   ingredients: 'insumo ingrediente ficha tecnica',
   banners: 'banner imagem foto capa',
   customers: 'cliente crm vip cadastro consumidor',
-  marketing: 'campanha cupom desconto promocao fidelidade cashback',
+  marketing: 'campanha cupom desconto promocao fidelidade cashback link bio linkbio linktree instagram',
   partners: 'parceiro afiliado influenciador comissao',
   google_business: 'google meu negocio gmb perfil empresa mapas',
   meta_ads: 'anuncio meta instagram facebook ads trafego',
