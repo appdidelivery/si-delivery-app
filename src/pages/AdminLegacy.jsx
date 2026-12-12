@@ -63,6 +63,41 @@ import PromotionScheduleFields from '../components/PromotionScheduleFields';
 import { promotionStatus, effectivePromoPrice, effectiveUnitPrice, validatePromotion } from '../lib/promotions';
 import { assessPrintedOrderTotal } from '../lib/orderReceiptAudit';
 
+function orderComplementView(item) {
+    const original = String(item?.name || '');
+    const catalog = Array.isArray(item?.complements) ? item.complements : [];
+    let groups = Array.isArray(item?.selectedComplementGroups) ? item.selectedComplementGroups : [];
+    let flat = '';
+    if (!groups.length && catalog.length > 1 && item.cartItemId && item.id && String(item.cartItemId).startsWith(String(item.id)+'-')) {
+        const encoded = String(item.cartItemId).slice(String(item.id).length+1);
+        let options;
+        try {
+            if (encoded.startsWith('%7B')) {
+                for (const match of encoded.matchAll(/%7D/gi)) {
+                    try { options = JSON.parse(decodeURIComponent(encoded.slice(0,match.index+3))); break; } catch {}
+                }
+            } else {
+                options = JSON.parse(atob(encoded.split('-')[0]));
+            }
+        } catch {}
+        if (options && typeof options === 'object' && !Array.isArray(options) && Object.keys(options).every(id => catalog.some(g => String(g.id) === id)) && Object.values(options).every(v=>Array.isArray(v))) {
+            groups = catalog.filter(g=>Array.isArray(options[g.id]) && options[g.id].length).map(g=>({name:g.name, options:options[g.id]}));
+            flat=Object.values(options).flat().map(o=>o.quantity>1?`${o.quantity}x ${o.name}`:o.name).join(', ');
+        }
+    }
+    groups=groups.filter(g=>g && typeof g.name==='string' && Array.isArray(g.options) && g.options.length);
+    if (!groups.length) return {name:original,groups:[]};
+    if (!flat) flat=groups.flatMap(g=>g.options).map(o=>o.quantity>1?`${o.quantity}x ${o.name}`:o.name).join(', ');
+    const suffix = ` (${flat})`;
+    return {name:flat && original.includes(suffix)?original.replace(suffix,''):original,groups};
+}
+function escapeOrderText(value) { return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function orderComplementHtml(item) {
+    const view=orderComplementView(item);
+    return escapeOrderText(view.name)+view.groups.map(g=>`<div style="margin:4px 0 0 8px"><strong>${escapeOrderText(g.name)}:</strong><br>${g.options.map(o=>`${escapeOrderText(o.quantity||1)}x ${escapeOrderText(o.name)}`).join('<br>')}</div>`).join('');
+}
+
+
 // Esses componentes só serão baixados pelo navegador QUANDO o lojista clicar na aba deles
 const AdminChat = lazy(() => import('../components/AdminChat'));
 const PartnersMarketplace = lazy(() => import('../components/PartnersMarketplace'));
@@ -3621,10 +3656,10 @@ const handleGenerateProductCopy = async () => {
             const precoTotalItem = precoUnitario * Number(i.quantity || 1);
             
             let html = `<li style="margin-bottom: 12px; font-size: 16px; border-bottom: 1px dotted #ccc; padding-bottom: 8px;">
-                <strong>${i.quantity}x ${i.name}</strong><br>
+                <strong>${i.quantity}x </strong>${orderComplementHtml(i)}<br>
                 <small style="font-size: 13px; color: #333;">Valor Unit.: R$ ${precoUnitario.toFixed(2)} &nbsp;|&nbsp; <strong>Total Item: R$ ${precoTotalItem.toFixed(2)}</strong></small>`;
             
-            if (i.selectedComplements && i.selectedComplements.length > 0) {
+            if (!orderComplementView(i).groups.length && i.selectedComplements && i.selectedComplements.length > 0) {
                  html += `<ul style="margin: 6px 0 6px 12px; padding: 0; list-style: none; font-size: 14px;">`;
                  i.selectedComplements.forEach(comp => {
                      html += `<li>+ ${comp.quantity || 1}x ${comp.name}</li>`;
@@ -7024,7 +7059,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                                         const dataFormatada = dataOriginal.toLocaleDateString('pt-BR') + ' às ' + dataOriginal.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
                                                                         
                                                                         const itemsHtml = (o.items || []).map(i => 
-                                                                            `<tr><td style="padding:4px 0;">${i.quantity}x ${i.name}</td><td style="text-align:right;">R$ ${(Number(i.price)*Number(i.quantity)).toFixed(2)}</td></tr>`
+                                                                            `<tr><td style="padding:4px 0;">${i.quantity}x ${orderComplementHtml(i)}</td><td style="text-align:right;">R$ ${(Number(i.price)*Number(i.quantity)).toFixed(2)}</td></tr>`
                                                                         ).join('');
 
                                                                         w.document.write(`
@@ -7131,12 +7166,13 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                             <div key={idx} className="flex flex-col border-b border-slate-200/50 last:border-0 pb-2 last:pb-0">
                                                                 <div className="flex justify-between items-start text-sm">
                                                                     <span className="font-bold text-slate-700 pr-4">
-                                                                        <span className="text-blue-500 mr-1">{i.quantity}x</span> {i.name}
+                                                                        <span className="text-blue-500 mr-1">{i.quantity}x</span> {orderComplementView(i).name}
                                                                     </span>
                                                                     <span className="text-slate-500 font-black whitespace-nowrap">
                                                                         R$ {(Number(i.price || 0) * Number(i.quantity || 1)).toFixed(2)}
                                                                     </span>
                                                                 </div>
+                                                                {orderComplementView(i).groups.map((g, gi) => <div key={gi} className="ml-3 mt-1 pl-3 border-l-2 border-blue-200 text-xs text-slate-700"><div className="font-bold">{g.name}</div>{g.options.map((opt, oi) => <div key={oi} className="mt-0.5">{opt.quantity || 1}x {opt.name}</div>)}</div>)}
                                                                 {i.observation && (
                                                                     <div className="text-[11px] text-orange-700 font-bold bg-orange-100 p-2 rounded-lg mt-1 border border-orange-200 italic leading-tight w-fit">
                                                                         Obs: {i.observation}
@@ -7477,9 +7513,10 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
 
                                                         <div className="mb-4 space-y-1">
                                                             {o.items?.slice(0, 3).map((i, idx) => (
-                                                                <p key={idx} className="text-xs font-bold text-slate-700 truncate">
-                                                                    <span className="text-blue-500 mr-1">{i.quantity}x</span> {i.name}
-                                                                </p>
+                                                                <div key={idx} className="text-xs font-bold text-slate-700 break-words">
+                                                                    <span className="text-blue-500 mr-1">{i.quantity}x</span> {orderComplementView(i).name}
+                                                                    {orderComplementView(i).groups.map((g, gi) => <div key={gi} className="ml-2 mt-1 pl-2 border-l-2 border-blue-200"><div>{g.name}</div>{g.options.map((opt, oi) => <div key={oi} className="font-normal">{opt.quantity || 1}x {opt.name}</div>)}</div>)}
+                                                                </div>
                                                             ))}
                                                             {o.items?.length > 3 && <p className="text-[10px] text-slate-400 font-bold italic mt-1">+{o.items.length - 3} itens (clique para editar)</p>}
                                                         </div>
@@ -7503,7 +7540,7 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                                     const dataFormatada = dataOriginal.toLocaleDateString('pt-BR') + ' às ' + dataOriginal.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
                                                                     
                                                                     const itemsHtml = (o.items || []).map(i => 
-                                                                        `<tr><td style="padding:4px 0;">${i.quantity}x ${i.name}</td><td style="text-align:right;">R$ ${(Number(i.price)*Number(i.quantity)).toFixed(2)}</td></tr>`
+                                                                        `<tr><td style="padding:4px 0;">${i.quantity}x ${orderComplementHtml(i)}</td><td style="text-align:right;">R$ ${(Number(i.price)*Number(i.quantity)).toFixed(2)}</td></tr>`
                                                                     ).join('');
 
                                                                     w.document.write(`
