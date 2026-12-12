@@ -63,6 +63,12 @@ import PromotionScheduleFields from '../components/PromotionScheduleFields';
 import { promotionStatus, effectivePromoPrice, effectiveUnitPrice, validatePromotion } from '../lib/promotions';
 import { assessPrintedOrderTotal } from '../lib/orderReceiptAudit';
 
+const isPaidOrder = order => ['paid','approved','concluida'].includes(String(order?.paymentStatus || '').toLowerCase());
+const isReversedOrder = order => ['refunded','chargeback','estornado','reembolsado'].includes(String(order?.paymentStatus || '').toLowerCase());
+const isEfiPixOrder = order => order?.paymentMethod === 'velopay_pix' ||
+    (order?.paymentMethod === 'pix' && ['waiting_payment','paid'].includes(order?.velopayStatus));
+const isProtectedPayment = order => isPaidOrder(order) || isReversedOrder(order) || Boolean(order?.paidAt || order?.efiConfirmedTxid);
+
 function orderComplementView(item) {
     const original = String(item?.name || '');
     const catalog = Array.isArray(item?.complements) ? item.complements : [];
@@ -2537,11 +2543,50 @@ const [vipMissions, setVipMissions] = useState([]);
 
         // Pedidos
         let initialOrders = true;
+        let recentOrders = [];
+        let reconciliationRunning = false;
+        let ordersListenerActive = true;
+        const lastEfiCheck = new Map();
+        const checkEfiPending = async () => {
+            if (!ordersListenerActive || reconciliationRunning || !navigator.onLine) return;
+            const now = Date.now();
+            const candidates = recentOrders.filter(o => {
+                const created = o.createdAt?.toMillis?.() ?? new Date(o.createdAt || 0).getTime();
+                return isEfiPixOrder(o) && o.paymentIntentId && !isPaidOrder(o) && !isReversedOrder(o) &&
+                    (o.paidAt || (Number.isFinite(created) && now - created < 48 * 3600000)) &&
+                    now - (lastEfiCheck.get(o.id) || 0) >= 60000;
+            }).slice(0, 5);
+            if (!candidates.length) return;
+            reconciliationRunning = true;
+            try {
+                for (const o of candidates) {
+                    if (!ordersListenerActive) break;
+                    lastEfiCheck.set(o.id, Date.now());
+                    try {
+                        await authenticatedFetch('/api/velopay-status', {
+                            method: 'POST', headers: {'Content-Type':'application/json'},
+                            body: JSON.stringify({txid:o.paymentIntentId,orderId:o.id})
+                        });
+                    } catch (error) { console.warn('[VeloPay] Consulta de segurança indisponível', error); }
+                }
+            } finally { reconciliationRunning = false; }
+        };
+        const efiCheckTimer = setInterval(checkEfiPending, 60000);
         // OTIMIZAÇÃO: a tela de pedidos mantém somente os 800 mais recentes. Relatórios históricos consultam o Firestore por período sob demanda.
         const unsubOrders = onSnapshot(query(collection(db, "orders"), where("storeId", "==", storeId), orderBy("createdAt", "desc"), limit(800)), async (s) => {
-            if (!initialOrders) {
+            const isInitial = initialOrders;
+            initialOrders = false;
+            // Renderiza imediatamente; impressão e configurações não podem atrasar ou reordenar snapshots.
+            recentOrders = s.docs.map(d => ({ id: d.id, ...d.data() }));
+            setOrders(recentOrders);
+            void checkEfiPending();
+            if (!isInitial) {
                 // Puxa as configurações da loja UMA VEZ por lote de atualizações (Otimização)
-                const stSnap = await getDoc(doc(db, "stores", storeId));
+                const stSnap = await getDoc(doc(db, "stores", storeId)).catch(error => {
+                    console.warn('[Pedidos] Configuração de impressão indisponível', error);
+                    return null;
+                });
+                if (!ordersListenerActive || !stSnap) return;
                 const autoPrintTrigger = stSnap.exists() ? (stSnap.data().autoPrintStatus || 'none') : 'none';
                 const autoPrintPosOrders = stSnap.exists() ? (stSnap.data().autoPrintPosOrders === true) : false; // Lê o novo botão do lojista
 
@@ -2636,8 +2681,6 @@ const [vipMissions, setVipMissions] = useState([]);
                     }
                 });
             }
-            initialOrders = false;
-            setOrders(s.docs.map(d => ({ id: d.id, ...d.data() })));
         });
 
        // Carrinhos Abandonados (Com som de notificação macio e Filtro de Telefone)
@@ -2995,6 +3038,8 @@ const [vipMissions, setVipMissions] = useState([]);
 
         // --- LIMPEZA GERAL CORRIGIDA ---
         return () => { 
+            ordersListenerActive = false;
+            clearInterval(efiCheckTimer);
             unsubOrders(); unsubAbandoned(); unsubProducts(); unsubCategories(); unsubIngredients(); unsubGeneralBanners();
             unsubShipping(); unsubMk(); unsubSt(); unsubCoupons(); unsubLoyalty(); unsubReviews(); unsubMissions(); unsubTeam(); unsubSystem(); unsubWithdrawals(); unsubWhatsApp(); unsubPosLogs();
             if (unsubFleet) unsubFleet();
@@ -6974,6 +7019,17 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                                 const handleForcePay = async (e) => {
                                                                     e.preventDefault();
                                                                     e.stopPropagation();
+                                                                    if (isEfiPixOrder(o) && o.paymentIntentId) {
+                                                                        try {
+                                                                            const response = await authenticatedFetch('/api/velopay-status', {
+                                                                                method:'POST', headers:{'Content-Type':'application/json'},
+                                                                                body:JSON.stringify({txid:o.paymentIntentId, orderId:o.id})
+                                                                            });
+                                                                            const result = await response.json();
+                                                                            if (!response.ok || !result.paid) alert('A Efí ainda não confirmou este Pix. Confira o extrato antes de prosseguir.');
+                                                                        } catch { alert('Não foi possível consultar a Efí. Tente novamente.'); }
+                                                                        return;
+                                                                    }
                                                                     if (window.confirm("Confirmar o recebimento manual deste pedido?")) {
                                                                         try {
                                                                             await updateDoc(doc(db, "orders", o.id), { paymentStatus: 'paid' });
@@ -7310,7 +7366,11 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                                             window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                                                         }
                                                                         
-                                                                        await updateDoc(doc(db, "orders", o.id), { paymentStatus: 'aguardando_pix' });
+                                                                        await runTransaction(db, async tx => {
+                                                                            const ref = doc(db, "orders", o.id);
+                                                                            const latest = await tx.get(ref);
+                                                                            if (latest.exists() && !isProtectedPayment(latest.data())) tx.update(ref, { paymentStatus: 'aguardando_pix' });
+                                                                        });
                                                                     }}
                                                                     className="p-3 bg-indigo-50 border border-indigo-100 text-indigo-700 rounded-xl hover:bg-indigo-100 transition-all shadow-sm flex items-center justify-center"
                                                                     title="Cobrar PIX no WhatsApp"
@@ -7451,6 +7511,17 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                                 const handleForcePay = async (e) => {
                                                                     e.preventDefault();
                                                                     e.stopPropagation();
+                                                                    if (isEfiPixOrder(o) && o.paymentIntentId) {
+                                                                        try {
+                                                                            const response = await authenticatedFetch('/api/velopay-status', {
+                                                                                method:'POST', headers:{'Content-Type':'application/json'},
+                                                                                body:JSON.stringify({txid:o.paymentIntentId, orderId:o.id})
+                                                                            });
+                                                                            const result = await response.json();
+                                                                            if (!response.ok || !result.paid) alert('A Efí ainda não confirmou este Pix. Confira o extrato antes de prosseguir.');
+                                                                        } catch { alert('Não foi possível consultar a Efí. Tente novamente.'); }
+                                                                        return;
+                                                                    }
                                                                     if (window.confirm("Confirmar o recebimento manual deste pedido?")) {
                                                                         try {
                                                                             await updateDoc(doc(db, "orders", o.id), { paymentStatus: 'paid' });
@@ -15471,11 +15542,23 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                         : '';
 
                                     // Descobre se os status mudaram antes de salvar
-                                    const pedidoAntigo = orders.find(o => o.id === editingOrderData.id) || {};
-                                    const mudouStatusPedido = pedidoAntigo.status !== dataParaSalvar.status;
-                                    const mudouStatusPagamento = pedidoAntigo.paymentStatus !== dataParaSalvar.paymentStatus;
-
-                                    await updateDoc(doc(db, "orders", editingOrderData.id), dataParaSalvar);
+                                    const editRef = doc(db, "orders", editingOrderData.id);
+                                    const changes = await runTransaction(db, async tx => {
+                                        const latest = await tx.get(editRef);
+                                        if (!latest.exists()) throw new Error('Pedido não encontrado');
+                                        const previous = latest.data();
+                                        const patch = {...dataParaSalvar};
+                                        // A edição de itens/cliente não pode substituir uma confirmação do banco.
+                                        if (isProtectedPayment(previous) || (isEfiPixOrder(previous) && previous.paymentIntentId)) {
+                                            patch.paymentStatus = previous.paymentStatus;
+                                            patch.paymentMethod = previous.paymentMethod;
+                                        }
+                                        tx.update(editRef, patch);
+                                        return {paymentStatus:patch.paymentStatus, mudouStatusPedido: previous.status !== patch.status,
+                                            mudouStatusPagamento: previous.paymentStatus !== patch.paymentStatus};
+                                    });
+                                    dataParaSalvar.paymentStatus = changes.paymentStatus;
+                                    const {mudouStatusPedido, mudouStatusPagamento} = changes;
 
                                     // --- DISPARO AUTOMÁTICO VIA API (MODAL) ---
                                     if (settings?.integrations?.whatsapp?.apiToken && settings?.integrations?.whatsapp?.autoOrderStatus) {
