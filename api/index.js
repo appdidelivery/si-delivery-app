@@ -531,6 +531,57 @@ export default async function handler(req, res) {
     // Multiloja valida seu próprio token ou ticket de uso único, inclusive no rewrite genérico.
     if (path === '/api/multistore') return handleMultiStore({req,res,admin,db});
     // Lista de rotas que NÃO exigem token do painel lojista (Webhooks, Cron, Público)
+    // Efí: webhook e consulta de segurança usam a mesma transação idempotente.
+    const reconcileEfiOrder = async (orderRef, txid, charge) => {
+        if (charge?.status !== 'CONCLUIDA' || (charge.txid && charge.txid !== txid)) return false;
+        return db.runTransaction(async (tx) => {
+            const snap = await tx.get(orderRef);
+            if (!snap.exists) return false;
+            const order = snap.data();
+            if (order.paymentIntentId !== txid || !order.storeId ||
+                !(order.paymentMethod === 'velopay_pix' || (order.paymentMethod === 'pix' && ['waiting_payment', 'paid'].includes(order.velopayStatus)))) return false;
+            if (['refunded','chargeback','estornado','reembolsado'].includes(String(order.paymentStatus).toLowerCase())) return false;
+            const cents = value => Math.round(Number(String(value ?? '').replace(',', '.')) * 100);
+            const expected = order.veloFeeAmount != null && order.veloNetAmount != null
+                ? Math.round((Number(order.veloFeeAmount) + Number(order.veloNetAmount)) * 100) : cents(order.total);
+            const original = cents(charge.valor?.original);
+            const received = Array.isArray(charge.pix) && charge.pix.length
+                ? charge.pix.reduce((sum, p) => sum + cents(p.valor), 0) : original;
+            if (!Number.isFinite(expected) || expected <= 0 || original !== expected || received !== expected) {
+                console.warn('[VeloPay] Divergência de valor na conciliação', orderRef.id);
+                return false;
+            }
+            const wasPaid = ['paid','approved','concluida'].includes(String(order.paymentStatus).toLowerCase());
+            // paidAt legado prova que o batch original já registrou faturamento.
+            const accounted = Boolean(order.efiConfirmedTxid === txid || order.paidAt || wasPaid);
+            if (wasPaid && order.efiConfirmedTxid === txid && order.velopayStatus === 'paid') return true;
+            const patch = { paymentStatus: 'paid', velopayStatus: 'paid', efiConfirmedTxid: txid,
+                paidAt: order.paidAt || admin.firestore.FieldValue.serverTimestamp() };
+            if (['pending','pending_payment','awaiting_payment','aguardando_pagamento','new'].includes(order.status)) patch.status = 'preparing';
+            tx.update(orderRef, patch);
+            if (!accounted) {
+                tx.set(db.collection('stats').doc(order.storeId), {
+                    faturamentoTotal: admin.firestore.FieldValue.increment(expected / 100),
+                    pedidosPagos: admin.firestore.FieldValue.increment(1)
+                }, { merge: true });
+                const used = Number(order.usedSolanaTokens || 0);
+                if (used > 0 && order.customerPhone) {
+                    const cleanPhone = String(order.customerPhone).replace(/\D/g, '');
+                    tx.set(db.collection('wallets').doc(`${order.storeId}_${cleanPhone}`), {
+                        solanaTokenBalance: admin.firestore.FieldValue.increment(-used)
+                    }, { merge: true });
+                    tx.update(db.collection('stores').doc(order.storeId), {
+                        solanaTokenBalance: admin.firestore.FieldValue.increment(used)
+                    });
+                    tx.set(db.collection('solana_ledger').doc(`burn_${orderRef.id}`), {
+                        storeId: order.storeId, customerPhone: cleanPhone, orderId: orderRef.id,
+                        tokensBurned: used, type: 'payment_burn_partial', createdAt: admin.firestore.FieldValue.serverTimestamp()
+                    });
+                }
+            }
+            return true;
+        });
+    };
     const publicRoutes = [
         '/api/stripe-webhook',
         '/api/mp-webhook',
@@ -6793,41 +6844,17 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
             };
             const gerencianet = new Gerencianet(efiOptions);
 
-            // Pergunta para a Efí o status oficial desse QR Code
-            const statusPix = await gerencianet.pixDetailCharge({ txid });
-
-            if (statusPix.status === 'CONCLUIDA') {
-                // O cliente pagou! Vamos atualizar o Firebase
-                const orderRef = db.collection('orders').doc(orderId);
-                const orderDoc = await orderRef.get();
-                
-                if (orderDoc.exists && orderDoc.data().paymentStatus !== 'paid') {
-                    const storeId = orderDoc.data().storeId;
-                    const valorPago = orderDoc.data().total;
-
-                    const batch = db.batch();
-                    
-                    // Muda os 2 status de uma vez: Pagamento e Cozinha!
-                    batch.update(orderRef, {
-                        paymentStatus: 'paid',
-                        status: 'preparing', 
-                        paidAt: admin.firestore.FieldValue.serverTimestamp()
-                    });
-
-                    // Soma na grana do painel do Lojista
-                    const statsRef = db.collection("stats").doc(storeId);
-                    batch.set(statsRef, {
-                        faturamentoTotal: admin.firestore.FieldValue.increment(Number(valorPago)),
-                        pedidosPagos: admin.firestore.FieldValue.increment(1)
-                    }, { merge: true });
-
-                    await batch.commit();
-                    console.log(`✅ [VeloPay Polling] Pedido ${orderId} atualizado para PAGO!`);
-                }
-                return res.status(200).json({ paid: true });
+            // Vincula a consulta à cobrança do próprio pedido antes de acessar a Efí.
+            const orderRef = db.collection('orders').doc(orderId);
+            const orderDoc = await orderRef.get();
+            const order = orderDoc.data();
+            if (!orderDoc.exists || order.paymentIntentId !== txid ||
+                !(order.paymentMethod === 'velopay_pix' || (order.paymentMethod === 'pix' && ['waiting_payment','paid'].includes(order.velopayStatus)))) {
+                return res.status(404).json({ paid: false });
             }
-
-            return res.status(200).json({ paid: false, status: statusPix.status });
+            const statusPix = await gerencianet.pixDetailCharge({ txid });
+            const paid = await reconcileEfiOrder(orderRef, txid, statusPix);
+            return res.status(200).json({ paid, status: statusPix.status });
 
         } catch (error) {
             console.error('Erro no Polling VeloPay:', error);
@@ -6880,48 +6907,8 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                         const q = await ordersRef.where('paymentIntentId', '==', txid).limit(1).get();
 
                         if (!q.empty) {
-                            // É UM PEDIDO DE DELIVERY DE COMIDA (VELOPAY NORMAL)
                             const orderDoc = q.docs[0];
-                            const orderData = orderDoc.data();
-                            const valorPagoReal = orderData.total; 
-                            
-                            if (orderData.paymentStatus !== 'paid') {
-                                const storeId = orderData.storeId;
-                                const batch = db.batch();
-                                
-                                batch.update(orderDoc.ref, {
-                                    paymentStatus: 'paid',
-                                    status: 'preparing', 
-                                    paidAt: admin.firestore.FieldValue.serverTimestamp()
-                                });
-
-                                const statsRef = db.collection("stats").doc(storeId);
-                                batch.set(statsRef, {
-                                    faturamentoTotal: admin.firestore.FieldValue.increment(Number(valorPagoReal)),
-                                    pedidosPagos: admin.firestore.FieldValue.increment(1)
-                                }, { merge: true });
-
-                                // 🚨 INJEÇÃO: DÉBITO PARCIAL ASSÍNCRONO ($VFOOD)
-                                const usedSolanaTokens = Number(orderData.usedSolanaTokens || 0);
-                                
-                                if (usedSolanaTokens > 0 && orderData.customerPhone) {
-                                    const cleanPhone = String(orderData.customerPhone).replace(/\D/g, '');
-                                    const walletRef = db.collection('wallets').doc(`${storeId}_${cleanPhone}`);
-                                    
-                                    batch.set(walletRef, { 
-                                        solanaTokenBalance: admin.firestore.FieldValue.increment(-usedSolanaTokens) 
-                                    }, { merge: true });
-
-                                    batch.update(db.collection('stores').doc(storeId), { 
-                                        solanaTokenBalance: admin.firestore.FieldValue.increment(usedSolanaTokens) 
-                                    });
-                                    
-                                    batch.set(db.collection('solana_ledger').doc(`burn_${orderDoc.id}`), {
-                                        storeId, customerPhone: cleanPhone, orderId: orderDoc.id, tokensBurned: usedSolanaTokens, type: 'payment_burn_partial', createdAt: admin.firestore.FieldValue.serverTimestamp()
-                                    });
-                                }
-
-                                await batch.commit();
+                            if (await reconcileEfiOrder(orderDoc.ref, txid, chargeDetails)) {
                                 console.log(`✅ [VeloPay] Pedido de Delivery ${orderDoc.id} atualizado para PAGO!`);
                             }
                         } else {
