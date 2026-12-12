@@ -582,7 +582,8 @@ export default function Home() {
       
       const acaiChoice=acaiDistributionEnabled(storeSettings,selectedProduct)?getAcaiDistribution(selectedAcaiDistribution):null;
       const customId = `${selectedProduct.id}-${acaiChoice?encodeURIComponent(JSON.stringify(selectedOptions)):btoa(JSON.stringify(selectedOptions))}-${selectedVariation}-${selectedRemovals.join('-')}${acaiChoice?'-acai-'+acaiChoice.id:''}`;
-      const optionsText = Object.values(selectedOptions).flat().map(o => o.quantity > 1 ? `${o.quantity}x ${o.name}` : o.name).join(', ');
+      const selectedComplementGroups = (selectedProduct.complements || []).filter(group => Array.isArray(selectedOptions[group.id]) && selectedOptions[group.id].length > 0).map(group => ({ name: String(group.name || ''), options: selectedOptions[group.id].map(option => ({ name: String(option.name || ''), quantity: Number(option.quantity || 1), price: Number(option.price || 0) })) }));
+      const optionsText = selectedComplementGroups.flatMap(group => group.options).map(o => o.quantity > 1 ? `${o.quantity}x ${o.name}` : o.name).join(', ');
 
       // Concatena a Variação Simples + Nome + Complementos
       let cartName = selectedProduct.name;
@@ -594,6 +595,7 @@ export default function Home() {
       const itemToAdd = {
           ...selectedProduct,
           cartItemId: customId,
+          ...((selectedProduct.complements || []).length > 1 ? { selectedComplementGroups } : {}),
           ...(acaiChoice?{acaiDistribution:acaiChoice.id,acaiDistributionLabel:acaiChoice.label,acaiBasePrice:Number(selectedProduct.price||0),acaiAddonPrice:Math.max(0,calculateModalTotal()-(effectivePromoPrice(selectedProduct)||Number(selectedProduct.price||0)))}:{}),
           name: cartName,
           observation: itemObservation,
