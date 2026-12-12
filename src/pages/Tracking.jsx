@@ -209,7 +209,7 @@ export default function Tracking() {
 
   // MOTOR DO PIX (POLLING)
   useEffect(() => {
-      if (order?.paymentMethod === 'velopay_pix' && order?.paymentStatus !== 'paid' && order?.paymentIntentId) {
+      if ((order?.paymentMethod === 'velopay_pix' || (order?.paymentMethod === 'pix' && order?.velopayStatus === 'waiting_payment')) && !['paid','approved','concluida','refunded','chargeback'].includes(String(order?.paymentStatus || '').toLowerCase()) && order?.paymentIntentId) {
           const interval = setInterval(async () => {
               try {
                   const res = await authenticatedFetch('/api/velopay-status', {
@@ -223,7 +223,7 @@ export default function Tracking() {
           }, 5000); 
           return () => clearInterval(interval); 
       }
-  }, [order?.paymentStatus, order?.paymentMethod, order?.paymentIntentId, order?.id]);
+  }, [order?.paymentStatus, order?.paymentMethod, order?.velopayStatus, order?.paymentIntentId, order?.id]);
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-blue-600" size={40} /></div>;
   if (!order) return <div className="p-10 text-center font-bold text-red-600 uppercase tracking-widest">Pedido não encontrado.</div>;
