@@ -1,3 +1,4 @@
+import ClosedAgent from '../components/ClosedAgent.jsx';
 import {productNicheCopy} from '../lib/productNicheCopy.js';
 import AcaiDistributionPicker from '../components/AcaiDistributionPicker';
 import {acaiDistributionEnabled,DEFAULT_ACAI_DISTRIBUTION,getAcaiDistribution,acaiDistributionName} from '../lib/acaiDistribution.js';
@@ -16242,11 +16243,12 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                                         </div>
                                                     ))}
 
-                                                    {/* Mensagem de Ausência */}
+                                                    <ClosedAgent storeId={storeId} form={integrationForm} update={setIntegrationForm} />
+                                                {/* Mensagem de Ausência */}
                                                     <label className="flex items-center justify-between cursor-pointer pt-3 border-t border-slate-200">
                                                         <div className="pr-4">
                                                             <p className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1"><Clock size={12} className="text-orange-500"/> Mensagem de Ausência</p>
-                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Responde sozinho quando a loja está fechada.</p>
+                                                            <p className="text-[9px] text-slate-500 leading-tight mt-1">Só é enviada com o modo conversacional desligado.</p>
                                                         </div>
                                                         <input type="checkbox" className="w-5 h-5 accent-green-500 shrink-0 cursor-pointer" checked={integrationForm.autoAwayMessage || false} onChange={e => setIntegrationForm({...integrationForm, autoAwayMessage: e.target.checked})} />
                                                     </label>

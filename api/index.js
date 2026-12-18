@@ -1,3 +1,4 @@
+import {enabledFor,closedReply,claimTurn} from '../server/closedAgent.js';
 import { isGmbSuperadmin,gmbRole,requireGmbActive,assertGmbReview,gmbToken,readGmbRecord,finishGmbOAuth,beginGmbOAuth,normalizeGmbLocation } from '../server/gmbIsolation.js';
 import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
@@ -4721,7 +4722,9 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                                         const lastUpdate = sessionData.updatedAt?.toDate ? sessionData.updatedAt.toDate() : new Date();
                                                         const minutesPaused = (Date.now() - lastUpdate.getTime()) / 60000;
                                                         
-                                                        if (minutesPaused > 15 || isVitalClick) {
+                                                        const keepPaused = isVitalClick && enabledFor(storeId, waSettings) &&
+                                                            !checkIsStoreOpen((await db.collection('stores').doc(storeId).get()).data() || {});
+                                                        if (minutesPaused > 15 || (isVitalClick && !keepPaused)) {
                                                             await sessionRef.set({
                                                                 botPaused: false,
                                                                 assignedTo: null,
@@ -4741,7 +4744,8 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                     if (apiToken) {
                                         let replyPayload = null;
                                         let logTextForPanel = ""; 
-                                        let triggerInternalAlert = false; 
+                                        let triggerInternalAlert = false;
+                                        let closedTurn = null; 
 
                                         const storeDoc = await db.collection('stores').doc(storeId).get();
                                         const isStoreOpen = checkIsStoreOpen(storeDoc.exists ? storeDoc.data() : {});
@@ -4754,8 +4758,19 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                             .trim();
                                         const nowMs = Date.now();
 
-                                        // CORREÇÃO: Só envia ausência se a loja estiver FECHADA e a automação estiver ATIVADA.
-                                        if (!isStoreOpen && waSettings.autoAwayMessage && (nowMs - (sessionData.lastAwaySent || 0) > 60000)) { 
+                                        if (!isStoreOpen && enabledFor(storeId, waSettings) && (messageText || isMedia)) {
+                                            if (!await claimTurn(sessionRef,message.id,nowMs)) continue;
+                                            const store = storeDoc.data();
+                                            const result = await closedReply({
+                                                wa:waSettings, store, domain:store.customDomain ? 'https://'+store.customDomain : storeDomain,
+                                                name:senderProfileName || '', text:isMedia ? 'atendente' : messageText,
+                                                last:sessionData.closedTurn, now:nowMs
+                                            });
+                                            if ((await sessionRef.get()).data()?.botPaused) continue;
+                                            closedTurn = {intent:result.intent,at:nowMs};
+                                            triggerInternalAlert = result.intent === 'support';
+                                            replyPayload = {type:'text',text:{body:result.body}};
+                                        } else if (!isStoreOpen && waSettings.autoAwayMessage && (nowMs - (sessionData.lastAwaySent || 0) > 60000)) { 
                                                 let firstName = senderProfileName ? senderProfileName.split(' ')[0] : '';
                                                 let nomeFormatado = firstName ? ` ${firstName}` : '';
                                                 const awayMsg = waSettings.awayMessageText 
@@ -5667,6 +5682,11 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                                                     storeId: storeId, phoneNumberId: phoneNumberId, from: message.from, to: message.from, phone: message.from, 
                                                     text: realBotText, metaMessageId: sentMetaData.messages?.[0]?.id || null, receivedAt: admin.firestore.FieldValue.serverTimestamp(), status: 'read', direction: 'outbound'
                                                 });
+                                                if (closedTurn) {
+                                                    batch.set(sessionRef,{storeId,phone:normalizedPhone,closedTurn,
+                                                        ...(triggerInternalAlert ? {botPaused:true,updatedAt:admin.firestore.FieldValue.serverTimestamp()} : {})
+                                                    },{merge:true});
+                                                }
                                                 if (triggerInternalAlert) {
                                                     batch.set(db.collection('whatsapp_inbound').doc(), {
                                                         storeId: storeId, phoneNumberId: phoneNumberId, from: message.from, to: message.from, phone: message.from, 
