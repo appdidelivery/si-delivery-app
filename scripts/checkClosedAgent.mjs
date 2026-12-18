@@ -15,7 +15,7 @@ try {
   const options={wa,store,domain:'https://'+(store.customDomain || id+'.velodelivery.com.br')};
   const first=await closedReply({...options,text:'Que horas abre?'});
   const second=await closedReply({...options,text:'sim',last:{at:Date.now(),intent:first.intent}});
-  const ai=await closedReply({...options,text:'Quais são as delícias de hoje para escolher?'});
+  const ai=await closedReply({...options,text:'Me manda a lista do que vocês têm pra comer por aí?',report:status=>console.log('VELO-CLASSIFIER',status)});
   console.log('VELO-CHECK',JSON.stringify({enabled:enabledFor(id,wa),hours:first.intent,followup:second.intent,link:second.body.includes(options.domain),ai:ai.intent,days:Object.values(store.schedule||{}).filter(s=>s.open).length,bot:!!wa.botEnabled,away:!!wa.autoAwayMessage,cart:!!wa.autoAbandonedCart,nps:!!wa.autoNps,vip:!!wa.autoLoyalty,status:!!wa.autoOrderStatus,owner:!!wa.autoOwnerAlert,journey:!!wa.journeyAutomation?.enabled,lifecycle:!!wa.lifecycleAutomation?.enabled,football:!!wa.footballAutomation?.enabled}));
   if(wa.apiToken && /^\d+$/.test(wa.phoneNumberId)){
     const res=await fetch('https://graph.facebook.com/v25.0/'+wa.phoneNumberId+'?fields=id,quality_rating,code_verification_status',{headers:{Authorization:'Bearer '+wa.apiToken},signal:AbortSignal.timeout(8000)});
