@@ -1703,6 +1703,12 @@ const educationalBanners = [
         } catch (e) { alert("Erro ao alterar status do produto."); }
     };
 
+    const handleQuickToggleBanner = async (banner) => {
+        try {
+            await updateDoc(doc(db, "banners", banner.id), { isActive: banner.isActive === false ? true : false });
+        } catch (e) { alert("Erro ao alterar status do banner."); }
+    };
+
     const handleBulkToggleProducts = async (newStatus) => {
         if (selectedProductIds.length === 0) return;
         if (!window.confirm(`Deseja ${newStatus ? 'ATIVAR' : 'OCULTAR'} os ${selectedProductIds.length} produtos selecionados?`)) return;
@@ -7897,9 +7903,10 @@ Esta ação registrará o prêmio como "pago" e não pode ser desfeita.`;
                                     <div className="flex-1">
                                         <p className="font-bold text-slate-800 leading-tight mb-1">Ordem: {b.order}</p>
                                         <p className="text-blue-600 font-black break-all text-xs">Link: {b.linkTo}</p>
-                                        <span className={`text-xs font-bold px-2 py-0.5 rounded-md mt-2 inline-block ${b.isActive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{b.isActive ? 'Ativo' : 'Inativo'}</span>
+                                        <span className={`text-xs font-bold px-2 py-0.5 rounded-md mt-2 inline-block ${b.isActive === false ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>{b.isActive === false ? 'Inativo' : 'Ativo'}</span>
                                     </div>
                                     <div className="flex flex-col gap-2">
+                                        <button onClick={() => handleQuickToggleBanner(b)} className={`p-2 rounded-xl transition-all ${b.isActive === false ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-green-50 text-green-600 hover:bg-green-100'}`} title={b.isActive === false ? 'Oculto (Clique para Ativar)' : 'Ativo (Clique para Ocultar)'}>{b.isActive === false ? <EyeOff size={18} /> : <Eye size={18} />}</button>
                                         <button onClick={() => { setEditingBannerId(b.id); setBannerForm(b); setIsBannerModalOpen(true); }} className="p-2 bg-slate-50 rounded-xl text-blue-600 hover:bg-blue-100"><Edit3 size={18} /></button>
                                         <button onClick={() => window.confirm("Excluir banner?") && deleteDoc(doc(db, "banners", b.id))} className="p-2 bg-slate-50 rounded-xl text-red-600 hover:bg-red-100"><Trash2 size={18} /></button>
                                     </div>
