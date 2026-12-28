@@ -1,4 +1,5 @@
 import {enabledFor,closedReply,claimTurn} from '../server/closedAgent.js';
+import {handoffUnknownEnabled,isDeliveryTimingQuestion as isDeliveryTimingQuestionMessage} from '../server/whatsappHandoff.js';
 import { isGmbSuperadmin,gmbRole,requireGmbActive,assertGmbReview,gmbToken,readGmbRecord,finishGmbOAuth,beginGmbOAuth,normalizeGmbLocation } from '../server/gmbIsolation.js';
 import { handleGoogleConnect, handleGoogleConnectCallback, getConnectedAnalyticsToken, assertGoogleIntegrationAccess } from '../server/googleConnect.js';
 import robotsHandler from '../server/apiHandlers/robots.js';
@@ -4724,6 +4725,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                                         
                                                         const keepPaused = isVitalClick && enabledFor(storeId, waSettings) &&
                                                             !checkIsStoreOpen((await db.collection('stores').doc(storeId).get()).data() || {});
+                                                        if (sessionData.handoffPending === true) continue; // Nunca reativar automaticamente um transbordo pendente.
                                                         if (minutesPaused > 15 || (isVitalClick && !keepPaused)) {
                                                             await sessionRef.set({
                                                                 botPaused: false,
@@ -4758,7 +4760,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                             .trim();
                                         const nowMs = Date.now();
                                         // Opt-in por loja; piloto Luísa fica ativado por padrão.
-                                        const autoHandoffUnknown = (waSettings.handoffOnUnknown ?? (storeId === 'acailuisa')) === true;
+                                        const autoHandoffUnknown = handoffUnknownEnabled(storeId, waSettings);
 
                                         if (!isStoreOpen && enabledFor(storeId, waSettings) && (messageText || isMedia)) {
                                             if (!await claimTurn(sessionRef,message.id,nowMs)) continue;
@@ -4825,8 +4827,7 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
 
                                             const supportKeywords = ['atras', 'demora', 'suporte', 'atendente', 'ajuda', 'humano', 'problema', 'erro', 'errad', 'reclamar', 'faltou', 'frio', 'estragad', 'pessimo', 'ruim'];
                                             const isDeliveryTimingQuestion = autoHandoffUnknown && !interactivePayload &&
-                                                /\b(entrega|entregar|entregam|receber|chega|chegar|levar)\b/.test(incomingIntentText) &&
-                                                /\b(ate|hoje|amanha|quando|horas|horario|possivel|consegue|praia)\b|\b\d{1,2}(?::\d{2}|h\d{0,2})?\b/.test(incomingIntentText);
+                                                isDeliveryTimingQuestionMessage(incomingIntentText);
                                             const needsSupport = isMedia || interactivePayload === 'btn_support' ||
                                                 (!interactivePayload && supportKeywords.some(kw => incomingTextLower.includes(kw))) || isDeliveryTimingQuestion;
 
