@@ -10,6 +10,13 @@ export default function ClosedAgent({storeId, form, update}) {
         onChange={e=>set({closedAgentEnabled:e.target.checked})}/>
     </label>
     <p>{enabled ? 'Ativo. Substitui a mensagem de ausência, responde sobre horários e cardápio e encaminha dúvidas à equipe. Não aceita pedidos.' : 'Desativado. Vale a configuração de ausência abaixo.'}</p>
+    <label className="flex items-center justify-between gap-3 cursor-pointer p-3 rounded-xl bg-white border border-amber-200">
+      <span><strong>Transferir dúvidas fora do roteiro</strong><small className="block text-slate-600">Na loja aberta ou fechada: registra alerta e pausa o robô até a equipe encerrar o atendimento.</small></span>
+      <input type="checkbox" role="switch" aria-label="Transferir dúvidas fora do roteiro"
+        className="w-6 h-6 accent-amber-600 shrink-0"
+        checked={form.handoffOnUnknown ?? (storeId === 'acailuisa')}
+        onChange={e=>set({handoffOnUnknown:e.target.checked})}/>
+    </label>
     {enabled && <>
       <label className="block">Estilo de atendimento
         <select className="block w-full mt-1 bg-white rounded-xl p-3 text-sm" value={form.closedStyle || 'warm'} onChange={e=>set({closedStyle:e.target.value})}>
