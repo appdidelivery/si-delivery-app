@@ -4951,7 +4951,7 @@ const paymentsStr = acceptedList.length > 0 ? acceptedList.join('\n') : 'Consult
                                                 logTextForPanel = `🤖 [Transbordo] ${supportMsg}`;
                                                 triggerInternalAlert = true;
                                                 await sessionRef.set({ storeId, phone: normalizedPhone, botPaused: true,
-                                                    handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp(),
+                                                    ...(autoHandoffUnknown ? {handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp()} : {}),
                                                     updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
                                             } 
                                             
@@ -5715,7 +5715,9 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                                                 });
                                                 if (closedTurn) {
                                                     batch.set(sessionRef,{storeId,phone:normalizedPhone,closedTurn,
-                                                        ...(triggerInternalAlert ? {botPaused:true,handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()} : {})
+                                                        ...(triggerInternalAlert ? {botPaused:true,
+                                                            ...(autoHandoffUnknown ? {handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp()} : {}),
+                                                            updatedAt:admin.firestore.FieldValue.serverTimestamp()} : {})
                                                     },{merge:true});
                                                 }
                                                 if (triggerInternalAlert) {
