@@ -55,6 +55,10 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
 
     const [blockedContacts, setBlockedContacts] = useState([]);
     const [chatSessions, setChatSessions] = useState({});
+    const handoffSeenRef = useRef(null);
+    const handoffStoreRef = useRef(null);
+    const handoffAudioRef = useRef(null);
+    const pendingHandoffCount = Object.values(chatSessions).filter(session => session?.handoffPending === true).length;
 
     // ESTADOS DO CHAT LIMPOS E CORRIGIDOS
     const [isMuted, setIsMuted] = useState(() => localStorage.getItem('mute_whatsapp_sound') === 'true');
@@ -280,6 +284,66 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
         setIsMuted(newState);
         localStorage.setItem('mute_whatsapp_sound', newState.toString());
     };
+
+    const enableHandoffNotifications = async () => {
+        if (!canManageSound) return;
+        setIsMuted(false);
+        localStorage.setItem('mute_whatsapp_sound', 'false');
+        try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (AudioContextClass) {
+                if (!handoffAudioRef.current) handoffAudioRef.current = new AudioContextClass();
+                await handoffAudioRef.current.resume();
+            }
+            if ('Notification' in window && window.Notification.permission === 'default') {
+                await window.Notification.requestPermission();
+            }
+        } catch (error) {
+            console.warn('[WhatsApp] Aviso de navegador não autorizado:', error?.message);
+        }
+    };
+
+    useEffect(() => {
+        if (!storeId || handoffStoreRef.current !== storeId) {
+            handoffStoreRef.current = storeId;
+            handoffSeenRef.current = null;
+        }
+        const pending = Object.entries(chatSessions).filter(([, session]) => session?.handoffPending === true);
+        const keys = new Set(pending.map(([phone, session]) => {
+            const time = session.handoffAt?.toMillis?.() || session.handoffAt?.seconds || 0;
+            return phone + ':' + time;
+        }));
+        if (handoffSeenRef.current === null) {
+            handoffSeenRef.current = keys; // Não repetir notificações antigas ao abrir o painel.
+            return;
+        }
+        const fresh = [...keys].filter(key => !handoffSeenRef.current.has(key));
+        handoffSeenRef.current = keys;
+        if (!fresh.length || !canManageSound || isMuted) return;
+        try {
+            const context = handoffAudioRef.current;
+            if (context?.state === 'running') {
+                const oscillator = context.createOscillator();
+                const gain = context.createGain();
+                oscillator.connect(gain);
+                gain.connect(context.destination);
+                oscillator.frequency.value = 820;
+                gain.gain.setValueAtTime(0.16, context.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.4);
+                oscillator.start();
+                oscillator.stop(context.currentTime + 0.4);
+            }
+            if ('Notification' in window && window.Notification.permission === 'granted') {
+                new window.Notification('Velo Delivery — atendimento necessário', {
+                    body: 'Uma conversa precisa da equipe. Abra o painel de WhatsApp.',
+                    tag: 'velo-human-' + storeId
+                });
+            }
+            window.navigator.vibrate?.([200, 90, 200]);
+        } catch (error) {
+            console.warn('[WhatsApp] Aviso visual mantido, notificação indisponível:', error?.message);
+        }
+    }, [storeId, chatSessions, canManageSound, isMuted]);
 
     const handleReactivationPreview = async () => {
         if (!storeId) return;
@@ -1389,6 +1453,7 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                     storeId: storeId,
                     phone: activeChat,
                     botPaused: false,
+                    handoffPending: false,
                     assignedTo: null,
                     assignedName: null,
                     updatedAt: serverTimestamp()
@@ -1523,6 +1588,11 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                     </div>
                 </div>
                 
+                {pendingHandoffCount > 0 && (
+                    <div role="status" className="px-3 py-3 bg-red-50 border-b border-red-200 text-red-800 font-bold text-sm">
+                        🚨 {pendingHandoffCount} atendimento(s) aguardando humano. Abra a conversa destacada e encerre o atendimento ao finalizar.
+                    </div>
+                )}
                 {/* Busca e Nova Conversa */}
                 <div className="p-2 border-b border-gray-200 bg-white flex items-center gap-2">
                     <div className="bg-[#f0f2f5] flex-1 flex items-center gap-3 px-3 py-1.5 rounded-lg">
@@ -1541,6 +1611,13 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                         )}
                     </div>
                     
+                    {canManageSound && (
+                    <button type="button" onClick={enableHandoffNotifications}
+                        className="px-2 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold"
+                        title="Permitir som e aviso do navegador enquanto o painel estiver aberto">
+                        Ativar avisos
+                    </button>
+                    )}
                     {canManageSound && (
                     <button 
                         onClick={toggleMute}
@@ -2232,7 +2309,8 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
                         
                         // NOVO: Detecta se é um pedido de transbordo não lido
                         const handoffTriggerText = store?.settings?.integrations?.whatsapp?.botOption2 || "Falar com Humano";
-                        const isHandoffAlert = chat.unreadCount > 0 && lastMsg?.text && String(lastMsg.text).toLowerCase().includes(handoffTriggerText.toLowerCase());
+                        const isHandoffAlert = chatSessions[chat.phone]?.handoffPending === true ||
+                            (chat.unreadCount > 0 && lastMsg?.text && String(lastMsg.text).toLowerCase().includes(handoffTriggerText.toLowerCase()));
                         
                         return (
                             <div 
