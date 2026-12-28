@@ -11,6 +11,9 @@ import { resolveWhatsAppChatRecipient, matchesWhatsAppChatSearch, normalizeWhats
 import { getStorePublicOrigin } from '../utils/domainHelper';
 import { MAX_CHAT_PRODUCTS, buildChatProductShare, formatChatProductPrice, chatProductImageUrl, matchesChatProductSearch, isChatCatalogProductVisible } from '../lib/chatProductShare.js';
 
+const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
+const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+
 // 1. Helper de segurança fora do componente para não ser recriado
 const safeEncode = (text) => {
     try {
@@ -1156,11 +1159,25 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     };
 
     const uploadToCloudinary = async (file, resourceType = 'auto') => {
+        if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_UPLOAD_PRESET) {
+            throw new Error('Envio de mídia não configurado. A Velo precisa configurar o Cloudinary no projeto.');
+        }
+        if (resourceType === 'image' && (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024)) {
+            throw new Error('Selecione uma imagem válida de até 5 MB para enviar pelo WhatsApp.');
+        }
         const formData = new FormData();
         formData.append('file', file);
         formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
-        const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`, { method: 'POST', body: formData });
-        const data = await res.json();
+        let res;
+        try {
+            res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`, { method: 'POST', body: formData });
+        } catch {
+            throw new Error('Falha na conexão com o armazenamento da imagem. Confira sua internet e tente novamente.');
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.secure_url) {
+            throw new Error(data?.error?.message || 'O serviço de imagens não confirmou o upload.');
+        }
         return data.secure_url;
     };
 
@@ -1224,7 +1241,8 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
             const mediaUrl = await uploadToCloudinary(file, 'image');
             await sendMediaMessage(mediaUrl, 'image');
         } catch (err) {
-            alert("Erro ao enviar imagem.");
+            console.error('[WhatsApp] Falha no envio da imagem:', err);
+            alert('Não foi possível enviar a imagem: ' + (err.message || 'erro desconhecido'));
         } finally {
             setLoadingSend(false);
             e.target.value = ''; 
@@ -1232,12 +1250,11 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
     };
 
    const sendMediaMessage = async (mediaUrl, type) => {
-        if (!activeChat) return;
+        if (!activeChat) throw new Error('Selecione um atendimento antes de enviar a mídia.');
 
         const safePhone = resolveWhatsAppChatRecipient(chats[activeChat]?.msgs);
         if (!safePhone) {
-            alert('Não há uma mensagem recebida válida para identificar o destinatário oficial. Peça ao cliente para enviar uma mensagem primeiro.');
-            return;
+            throw new Error('Não foi possível identificar o destinatário oficial. Peça ao cliente para enviar uma mensagem primeiro.');
         }
 
         try {
@@ -1264,7 +1281,10 @@ export default function AdminChat({ canManageSound = false, storeId, storeProfil
             // O backend já grava a mensagem com o WAMID, sem cópia no navegador.
         } catch (error) {
             console.error('Erro ao enviar mídia:', error);
-            alert('Não foi possível enviar a mídia pelo WhatsApp oficial: ' + error.message);
+            if (/131047|outside the allowed window|more than 24 hours|24.hour/i.test(error?.message || '')) {
+                throw new Error('A janela de atendimento de 24 horas expirou. Use um modelo aprovado para iniciar a conversa.');
+            }
+            throw error;
         }
     };
 
