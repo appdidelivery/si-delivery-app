@@ -4757,6 +4757,8 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                             .replace(/\s+/g, ' ')
                                             .trim();
                                         const nowMs = Date.now();
+                                        // Opt-in por loja; piloto Luísa fica ativado por padrão.
+                                        const autoHandoffUnknown = (waSettings.handoffOnUnknown ?? (storeId === 'acailuisa')) === true;
 
                                         if (!isStoreOpen && enabledFor(storeId, waSettings) && (messageText || isMedia)) {
                                             if (!await claimTurn(sessionRef,message.id,nowMs)) continue;
@@ -4768,8 +4770,11 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                             });
                                             if ((await sessionRef.get()).data()?.botPaused) continue;
                                             closedTurn = {intent:result.intent,at:nowMs};
-                                            triggerInternalAlert = result.intent === 'support';
-                                            replyPayload = {type:'text',text:{body:result.body}};
+                                            const needsHuman = result.intent === 'support' || (autoHandoffUnknown && result.intent === 'other');
+                                            triggerInternalAlert = needsHuman;
+                                            replyPayload = {type:'text',text:{body:needsHuman && result.intent === 'other'
+                                                ? 'Não consegui compreender sua dúvida com segurança. Deixei sua mensagem para nossa equipe responder assim que possível. 🤝'
+                                                : result.body}};
                                         } else if (!isStoreOpen && waSettings.autoAwayMessage && (nowMs - (sessionData.lastAwaySent || 0) > 60000)) { 
                                                 let firstName = senderProfileName ? senderProfileName.split(' ')[0] : '';
                                                 let nomeFormatado = firstName ? ` ${firstName}` : '';
@@ -4819,7 +4824,11 @@ const aiResponse = await fetchGeminiWithRetry(`https://generativelanguage.google
                                             const isStoreStatusTrigger = !interactivePayload && storeStatusKeywords.some(kw => incomingIntentText.includes(kw));
 
                                             const supportKeywords = ['atras', 'demora', 'suporte', 'atendente', 'ajuda', 'humano', 'problema', 'erro', 'errad', 'reclamar', 'faltou', 'frio', 'estragad', 'pessimo', 'ruim'];
-                                            const needsSupport = isMedia || interactivePayload === 'btn_support' || (!interactivePayload && supportKeywords.some(kw => incomingTextLower.includes(kw)));
+                                            const isDeliveryTimingQuestion = autoHandoffUnknown && !interactivePayload &&
+                                                /\b(entrega|entregar|entregam|receber|chega|chegar|levar)\b/.test(incomingIntentText) &&
+                                                /\b(ate|hoje|amanha|quando|horas|horario|possivel|consegue|praia)\b|\b\d{1,2}(?::\d{2}|h\d{0,2})?\b/.test(incomingIntentText);
+                                            const needsSupport = isMedia || interactivePayload === 'btn_support' ||
+                                                (!interactivePayload && supportKeywords.some(kw => incomingTextLower.includes(kw))) || isDeliveryTimingQuestion;
 
                                             const isFaqEndereco = interactivePayload === 'btn_info' || (!interactivePayload && ['onde', 'endereco', 'localiza', 'rua', 'situado', 'cidade', 'bairro fica', 'qual o local'].some(kw => incomingTextLower.includes(kw)));
                                             const isFaqPagamento = interactivePayload === 'btn_payment' || (!interactivePayload && ['pagamento', 'cartao', 'pix', 'ticket', 'sodexo', 'vr', 'dinheiro', 'troco', 'maquininha'].some(kw => incomingTextLower.includes(kw)));
@@ -4924,12 +4933,25 @@ const paymentsStr = acceptedList.length > 0 ? acceptedList.join('\n') : 'Consult
                                             const nomeOuAmigo = firstName ? ` *${firstName}*` : ' *amigo(a)*';
 
                                             /// 2. AVALIAÇÃO LÓGICA (A ORDEM IMPORTA PARA NÃO TRAVAR)
+                                            const handoffUnknownMessage = async () => {
+                                                const msg = `Entendi${nomeOuVazio}. Não consegui confirmar sua solicitação com segurança. Nossa equipe vai verificar e responder assim que possível. 🤝`;
+                                                replyPayload = {type:'text',text:{body:msg}};
+                                                logTextForPanel = '🤖 [Transbordo: mensagem fora do roteiro]';
+                                                triggerInternalAlert = true;
+                                                await sessionRef.set({storeId,phone:normalizedPhone,botPaused:true,handoffPending:true,
+                                                    handoffAt:admin.firestore.FieldValue.serverTimestamp(),
+                                                    updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+                                            };
                                             if (needsSupport) {
-                                                const supportMsg = `Poxa${nomeOuVazio}, vi que você precisa de uma ajudinha por aqui! 👩‍💻\n\nJá chamei a nossa equipe e alguém real vai te responder em instantes para resolver isso da melhor forma possível, tá bom? Só um minutinho!`;
+                                                const supportMsg = isDeliveryTimingQuestion
+                                                    ? `Entendi${nomeOuVazio}. A equipe vai confirmar se conseguimos entregar no horário solicitado e responder assim que possível. 🤝`
+                                                    : `Poxa${nomeOuVazio}, vi que você precisa de uma ajudinha por aqui! 👩‍💻\n\nJá chamei a nossa equipe e alguém real vai te responder em instantes para resolver isso da melhor forma possível, tá bom? Só um minutinho!`;
                                                 replyPayload = { type: "text", text: { body: supportMsg } };
                                                 logTextForPanel = `🤖 [Transbordo] ${supportMsg}`;
                                                 triggerInternalAlert = true;
-                                                await sessionRef.set({ storeId, phone: normalizedPhone, botPaused: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+                                                await sessionRef.set({ storeId, phone: normalizedPhone, botPaused: true,
+                                                    handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp(),
+                                                    updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
                                             } 
                                             
                                             else if (isStoreStatusTrigger) {
@@ -5634,14 +5656,22 @@ const paymentsStr = acceptedList.length > 0 ? acceptedList.join('\n') : 'Consult
                                                             };
                                                             logTextForPanel = `🤖 [Busca WhatsApp: Encontrou ${searchResults.length} produtos]`;
                                                         } else {
-                                                            // MENSAGEM DE ERRO MELHORADA: Já envia o link do cardápio pra salvar a venda!
-                                                            const failMsg = `Poxa${nomeOuVazio}, não encontrei nenhum item com esse nome exato no nosso sistema. 😕\n\nMas não se preocupe! Você pode ver todo o nosso estoque organizado por categorias no cardápio online:\n👉 ${storeDomain}`;
-                                                            replyPayload = { type: "text", text: { body: failMsg } };
-                                                            logTextForPanel = `🤖 [Busca Falhou para: ${messageText}]`;
+                                                            // Uma frase que não corresponde ao catálogo pode ser uma dúvida operacional.
+                                                            // Não repetir cardápio para o piloto quando o entendimento falhar.
+                                                            if (autoHandoffUnknown) {
+                                                                await handoffUnknownMessage();
+                                                            } else {
+                                                                const failMsg = `Poxa${nomeOuVazio}, não encontrei nenhum item com esse nome exato no nosso sistema. 😕\n\nMas não se preocupe! Você pode ver todo o nosso estoque organizado por categorias no cardápio online:\n👉 ${storeDomain}`;
+                                                                replyPayload = { type: "text", text: { body: failMsg } };
+                                                                logTextForPanel = `🤖 [Busca Falhou para: ${messageText}]`;
+                                                            }
                                                         }
                                                     } else {
-                                                        replyPayload = generateMainMenu();
-                                                        logTextForPanel = `🤖 [Menu Fallback Enviado]`;
+                                                        if (autoHandoffUnknown) await handoffUnknownMessage();
+                                                        else {
+                                                            replyPayload = generateMainMenu();
+                                                            logTextForPanel = `🤖 [Menu Fallback Enviado]`;
+                                                        }
                                                     }
                                                 }
                                             } else {
@@ -5684,7 +5714,7 @@ if (replyPayload.type === 'text' && replyPayload.text?.body) {
                                                 });
                                                 if (closedTurn) {
                                                     batch.set(sessionRef,{storeId,phone:normalizedPhone,closedTurn,
-                                                        ...(triggerInternalAlert ? {botPaused:true,updatedAt:admin.firestore.FieldValue.serverTimestamp()} : {})
+                                                        ...(triggerInternalAlert ? {botPaused:true,handoffPending:true,handoffAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()} : {})
                                                     },{merge:true});
                                                 }
                                                 if (triggerInternalAlert) {
